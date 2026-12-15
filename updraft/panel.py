@@ -151,6 +151,10 @@ class Panel:
                             panel.hub.on_interrupt()
                         panel.hub.event("stop", "■ עצירה / STOP pressed")
                         panel.hub.set_status("■ נעצר / STOPPED", working=False)
+                    elif r == "/api/voice":
+                        panel.hub.voice = bool(body.get("on"))
+                    elif r == "/api/speaking":
+                        panel.hub.speaking = bool(body.get("on"))
                     elif r == "/api/autopilot":
                         panel.gate.autopilot = bool(body.get("on"))
                         panel.hub.event("policy", "טייס אוטומטי פועל / autopilot on" if panel.gate.autopilot
@@ -232,6 +236,8 @@ class Panel:
             "mic_toggle": h.mic_toggle,
             "live": h.on_utterance is not None,
             "lang": h.lang,
+            "voice": h.voice,
+            "speaking": h.speaking,
             "listening": h.listening,
             "heard": h.heard,
         }

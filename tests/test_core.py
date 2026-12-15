@@ -440,3 +440,57 @@ def test_instant_open_websites():
     assert Instant().match("תפתח את הוואטסאפ ווב").text == "web.whatsapp.com"
     assert Instant().match("open gmail").text == "mail.google.com"
     assert Instant().match("תפתח את האתר של העירייה") is None
+
+
+# ---------------------------------------------------------------- memory and autostart
+def test_memory_persists_and_is_editable(tmp_path):
+    from updraft.memory import Memory
+
+    m = Memory(tmp_path / "memory.md")
+    assert m.prompt_block() == ""
+    m.add("When I say 'boss' I mean Dana Cohen")
+    m.add("  always   answer in Hebrew ")
+    m.add("Always answer in Hebrew")  # duplicate, ignored
+    again = Memory(tmp_path / "memory.md")  # a new session reads the same file
+    assert again.rules() == ["When I say 'boss' I mean Dana Cohen", "always answer in Hebrew"]
+    assert "1. When I say 'boss'" in again.prompt_block()
+    assert again.remove("2") == "always answer in Hebrew"
+    assert again.remove("nothing like this") is None
+    assert again.rules() == ["When I say 'boss' I mean Dana Cohen"]
+
+
+def test_remember_tool_through_session(tmp_path):
+    d, g, h, s = make()
+    s.memory_path = tmp_path / "m.md"
+    assert s.remember("open Outlook every morning")[0].startswith("remembered")
+    assert "open Outlook every morning" in s.list_memory()[0]
+    assert h.says[-1]["kind"] == "note"
+    s.forget("outlook")
+    assert s.list_memory()[0] == "memory is empty"
+    with pytest.raises(UpdraftError):
+        s.forget("zzz")
+
+
+def test_autostart_on_off(tmp_path, monkeypatch):
+    import argparse
+    import shutil
+
+    from updraft import cli
+
+    fake = tmp_path / "updraft.exe"
+    fake.write_text("")
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "python.exe"))
+    ns = lambda action: argparse.Namespace(action=action, approve_each=False, dir=str(tmp_path / "Startup"))  # noqa: E731
+    assert cli.cmd_autostart(ns("on")) == 0
+    vbs = (tmp_path / "Startup" / "Updraft.vbs").read_text(encoding="utf-16")
+    assert str(fake) in vbs and " live" in vbs and ", 0, False" in vbs
+    assert cli.cmd_autostart(ns("off")) == 0
+    assert not (tmp_path / "Startup" / "Updraft.vbs").exists()
+
+
+def test_memory_survives_a_file_in_another_encoding(tmp_path):
+    from updraft.memory import Memory
+
+    p = tmp_path / "memory.md"
+    p.write_bytes("- כלל\n".encode("cp1255"))
+    assert Memory(p).rules() == [] and Memory(p).prompt_block() == ""

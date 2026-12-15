@@ -32,6 +32,8 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 - 🇮🇱 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
 - 🖱️ **You see where it acts.** Its own cursor glides to each spot before it clicks, with a short label, so you always know what it's about to touch. It's click-through and never appears in screenshots.
 - 🗣️ **Say as much as you want.** It keeps listening until you've really finished talking (about 2 seconds of silence), or click the orb to send right away.
+- 🔊 **It talks back.** Answers are read aloud in the language you spoke, and it stops listening while it talks so it never hears itself. Click the orb to cut it off, or turn it off from the menu.
+- 🧠 **It remembers what you ask it to.** Say *"from now on..."* or *"remember that..."* and the rule is kept across restarts in `~/.updraft/memory.md`, a plain file you can read and edit. It saves only your own words, and shows every save on the orb.
 - 🫧 **It stays small.** It's one 52 px orb that you can drag anywhere. It has no window and no dashboard, and it stays out of screenshots.
 
 > *"Open Outlook and tell me what's urgent"* · *"Open WhatsApp"* · *"Scroll down a bit"* · *"Search Google for the weather in Tel Aviv"*
@@ -153,6 +155,7 @@ Everything else comes from the Python standard library and from Windows itself (
 | `updraft live --approve-each` | No autopilot: approve every step |
 | `updraft go "task"` | Classic Claude Code in the terminal, with every step approved in a small window |
 | `updraft install` | Register Updraft with Claude Code permanently (MCP server and `/updraft` skill). Preview with `--dry-run`; undo with `updraft uninstall` |
+| `updraft autostart on` | Start the orb automatically when you sign in to Windows (`off` / `status` too) |
 | `updraft doctor` | Check that this machine is ready |
 | `updraft demo` | A scripted run on the virtual desktop, with frames saved to a folder |
 
@@ -161,6 +164,7 @@ Everything else comes from the Python standard library and from Windows itself (
 
 | Tool | |
 |---|---|
+| `remember` · `forget` · `list_memory` | Standing rules you asked it to keep across sessions |
 | `open_app` / `list_apps` | Open or find an installed app by name, in Hebrew or English |
 | `open_url` | Open a website in the default browser |
 | `screen_info` · `capture_screen` · `zoom` | See the screen |
@@ -189,7 +193,9 @@ python -m pip install -e ".[dev]"
 python -m pytest
 ```
 
-There are 68 tests covering the approval gate, autopilot, safety rules, app resolution in Hebrew and English, instant commands, the live session protocol and the MCP server end to end.
+Tests also run on GitHub Actions on Windows (Python 3.10 and 3.12) for every push and pull request.
+
+There are 71 tests covering the approval gate, autopilot, safety rules, app resolution in Hebrew and English, instant commands, the live session protocol and the MCP server end to end.
 
 ---
 

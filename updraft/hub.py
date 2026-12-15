@@ -44,6 +44,8 @@ class Hub:
         self.caption = ""                           # what Claude is doing right now
         self.brain = "off"                          # off | starting | ready | thinking | error
         self.lang = "he"                            # UI language picked in the pill: he | en
+        self.voice = True                           # read answers aloud (live mode)
+        self.speaking = False                       # the speech page is talking right now
         self.mic_toggle = 0
         self.listening = False                      # the orb / hotkey turned the mic on
         self.heard = ""                             # live transcript while listening

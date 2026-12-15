@@ -226,6 +226,7 @@ def cmd_live(a) -> int:
     session.live_default_foreground = True
     url = serve_http(session)
     brain = Brain(session.hub, url, model=a.model)
+    brain.memory_block = session.memory.prompt_block()
     if not brain.start():
         return 1
     _route_instant(session, brain)
@@ -428,6 +429,35 @@ def cmd_dev_ui(a) -> int:
         i += 1
 
 
+def startup_dir() -> Path:
+    return Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def cmd_autostart(a) -> int:
+    """Start `updraft live` hidden when you sign in to Windows (a small script in your Startup folder)."""
+    target = Path(a.dir) if a.dir else startup_dir()
+    script = target / "Updraft.vbs"
+    if a.action == "status":
+        print(f"autostart is {'ON' if script.is_file() else 'off'} ({script})")
+        return 0
+    if a.action == "off":
+        if script.is_file():
+            script.unlink()
+        print("autostart off")
+        return 0
+    here = Path(sys.executable).with_name("updraft.exe")  # the install that is running now
+    exe = str(here) if here.is_file() else (shutil.which("updraft") or str(here))
+    if not Path(exe).is_file():
+        _eprint(f"[updraft] could not find updraft.exe next to {sys.executable}")
+        return 1
+    args = " --approve-each" if a.approve_each else ""
+    target.mkdir(parents=True, exist_ok=True)
+    # wscript runs it with no console window; the orb is the only thing that appears
+    script.write_text('CreateObject("WScript.Shell").Run """' + exe + '"" live' + args + '", 0, False\r\n', encoding="utf-16")  # BOM: wscript reads it as Unicode
+    print(f"autostart on: Updraft starts when you sign in ({script})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if sys.platform == "win32":
         for s in (sys.stdout, sys.stderr):
@@ -467,6 +497,11 @@ def main(argv: list[str] | None = None) -> int:
     i.set_defaults(fn=cmd_install)
     sub.add_parser("uninstall", help="remove from Claude Code").set_defaults(fn=cmd_uninstall)
     sub.add_parser("doctor", help="check this machine").set_defaults(fn=cmd_doctor)
+    au = sub.add_parser("autostart", help="start the orb when you sign in to Windows: on | off | status")
+    au.add_argument("action", choices=["on", "off", "status"])
+    au.add_argument("--approve-each", action="store_true", help="start without autopilot")
+    au.add_argument("--dir", default=None, help=argparse.SUPPRESS)
+    au.set_defaults(fn=cmd_autostart)
     du = sub.add_parser("dev-ui", help=argparse.SUPPRESS)
     du.add_argument("--port", type=int, default=47821)
     du.add_argument("--wait", type=float, default=90.0, help="seconds each preview waits for a decision")

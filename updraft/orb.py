@@ -103,12 +103,12 @@ UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 
 TEXT = {
     "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתסיימו לדבר · לחיצה שולחת עכשיו", "thinking": "עובד",
            "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
-           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי",
+           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול",
            "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
            "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
     "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you finish · click to send now", "thinking": "Working",
            "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
-           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot",
+           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies",
            "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
            "m_quit": "Quit Updraft", "hello": "Hi! Click me or press Ctrl+Space and talk"},
 }
@@ -348,6 +348,7 @@ class Orb:
         items.append(("stop", self.T("m_stop").split(" (")[0], "Esc Esc", "stop"))
         items.append(("-",))
         items.append(("auto", self.T("m_auto"), "", "bolt"))
+        items.append(("voice", self.T("m_voice"), "", "speaker"))
         items.append(("lang", "", "", "globe"))
         items.append(("room", self.T("m_room"), "", "window"))
         items.append(("-",))
@@ -374,6 +375,11 @@ class Orb:
         elif kind == "window":
             d.rounded_rectangle((cx - r * 0.85, cy - r * 0.7, cx + r * 0.85, cy + r * 0.7), radius=r * 0.2, outline=col, width=lw)
             d.line((cx - r * 0.85, cy - r * 0.25, cx + r * 0.85, cy - r * 0.25), fill=col, width=lw)
+        elif kind == "speaker":
+            d.polygon([(cx - r * 0.85, cy - r * 0.3), (cx - r * 0.45, cy - r * 0.3), (cx + r * 0.05, cy - r * 0.8),
+                       (cx + r * 0.05, cy + r * 0.8), (cx - r * 0.45, cy + r * 0.3), (cx - r * 0.85, cy + r * 0.3)], fill=col)
+            d.arc((cx - r * 0.3, cy - r * 0.6, cx + r * 0.7, cy + r * 0.6), -50, 50, fill=col, width=lw)
+            d.arc((cx - r * 0.3, cy - r * 0.95, cx + r * 1.05, cy + r * 0.95), -50, 50, fill=col, width=lw)
         elif kind == "power":
             d.arc((cx - r * 0.8, cy - r * 0.7, cx + r * 0.8, cy + r * 0.9), -60, 240, fill=col, width=lw)
             d.line((cx, cy - r * 0.95, cx, cy + r * 0.1), fill=col, width=lw)
@@ -447,8 +453,8 @@ class Orb:
                 y += row
                 continue
             text(mx(u(46)), cyy - u(10), label, f_item, col)
-            if key == "auto":
-                on = self.gate.autopilot
+            if key in ("auto", "voice"):
+                on = self.gate.autopilot if key == "auto" else self.hub.voice
                 tw_, th_ = u(36), u(20)
                 tx = mx(W - u(16)) - (0 if rtl else tw_)
                 d.rounded_rectangle((tx, cyy - th_ // 2, tx + tw_, cyy + th_ // 2), radius=th_ // 2,
@@ -564,6 +570,11 @@ class Orb:
             h.lang = key.split(":", 1)[1]
             h.bump()
             self._render_menu()  # stay open so the switch is visible
+            return
+        if key == "voice":
+            h.voice = not h.voice
+            h.bump()
+            self._render_menu()
             return
         if key == "auto":
             self.gate.autopilot = not self.gate.autopilot
