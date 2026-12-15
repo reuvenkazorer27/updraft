@@ -32,7 +32,7 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 - 🇮🇱 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
 - 🖱️ **You see where it acts.** Its own cursor glides to each spot before it clicks, with a short label, so you always know what it's about to touch. It's click-through and never appears in screenshots.
 - 🗣️ **Say as much as you want.** It keeps listening until you've really finished talking (about 2 seconds of silence), or click the orb to send right away.
-- 🔊 **It talks back.** Answers are read aloud in the language you spoke, and it stops listening while it talks so it never hears itself. Start talking to cut it off, or turn it off from the menu.
+- 🔊 **It talks back.** Answers are read aloud in the language you spoke, and it stops listening while it talks so it never hears itself. Click the orb to cut it off, or turn it off from the menu.
 - 🧠 **It remembers what you ask it to.** Say *"from now on..."* or *"remember that..."* and the rule is kept across restarts in `~/.updraft/memory.md`, a plain file you can read and edit. It saves only your own words, and shows every save on the orb.
 - 🫧 **It stays small.** It's one 52 px orb that you can drag anywhere. It has no window and no dashboard, and it stays out of screenshots.
 

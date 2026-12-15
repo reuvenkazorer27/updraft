@@ -89,7 +89,7 @@ function stop() {
 }
 
 // ---- spoken replies -------------------------------------------------------
-let lastSaid = Date.now() / 1000, speaking = false, resumeAfter = false;
+let lastSaid = Date.now() / 1000, speaking = false, resumeAfter = false, wasListening = false;
 function cleanForSpeech(t) {
   return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
           .replace(/[`#_>]/g, '').replace(/\n+/g, '. ').slice(0, 600);
@@ -99,7 +99,8 @@ function pickVoice(code) {
   return vs.find(x => /natural|online/i.test(x.name)) || vs[0] || null;
 }
 function speak(text) {
-  if (!('speechSynthesis' in window)) return;
+  if (!window.speechSynthesis) return;
+  if (on && (heard || interim || Date.now() - lastVoice < 800)) return;  // never talk over the user
   const he = /[\u0590-\u05FF]/.test(text);
   const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.lang = he ? 'he-IL' : 'en-US';
@@ -124,9 +125,12 @@ function voiceTick() {
     lastSaid = m.t;
     if (m.kind === 'answer' && S.voice) speak(m.text);
   }
-  if (S.stopped && speaking) speechSynthesis.cancel();
+  if (speaking && (S.stopped || !S.voice)) speechSynthesis.cancel();
+  // clicking the orb or Ctrl+Space while it talks cuts the reply off
+  if (speaking && S.listening !== wasListening) speechSynthesis.cancel();
+  wasListening = !!S.listening;
 }
-speechSynthesis && speechSynthesis.getVoices();
+if (window.speechSynthesis) speechSynthesis.getVoices();
 
 let fails = 0;
 async function loop() {
@@ -138,10 +142,7 @@ async function loop() {
       voiceTick();
       const wantLang = S.lang || 'he';
       if (wantLang !== lang) { lang = wantLang; if (on) { stop(); start(); } }
-      if (S.listening && !on) {
-        if (!speaking) start();
-        else if (!resumeAfter) speechSynthesis.cancel();  // the user wants to talk: stop reading aloud
-      }
+      if (S.listening && !on && !speaking) start();
       else if (!S.listening && on) stop();
     } catch (e) {
       if (++fails > 8) { stop(); window.close(); return; }  // updraft is gone: don't linger in the background

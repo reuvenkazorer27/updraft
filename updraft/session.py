@@ -12,6 +12,7 @@ import platform
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from PIL import Image
@@ -23,7 +24,7 @@ from .gate import Gate, GateError, batch_key
 from .hub import Hub, PendingView
 from .safety import check_chord, check_window
 
-HOME_DIR = __import__("pathlib").Path.home() / ".updraft"
+HOME_DIR = Path.home() / ".updraft"
 
 MAX_SIDE = 1280
 

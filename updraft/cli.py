@@ -445,14 +445,15 @@ def cmd_autostart(a) -> int:
             script.unlink()
         print("autostart off")
         return 0
-    exe = shutil.which("updraft") or str(Path(sys.executable).with_name("updraft.exe"))
+    here = Path(sys.executable).with_name("updraft.exe")  # the install that is running now
+    exe = str(here) if here.is_file() else (shutil.which("updraft") or str(here))
     if not Path(exe).is_file():
         _eprint(f"[updraft] could not find updraft.exe next to {sys.executable}")
         return 1
     args = " --approve-each" if a.approve_each else ""
     target.mkdir(parents=True, exist_ok=True)
     # wscript runs it with no console window; the orb is the only thing that appears
-    script.write_text('CreateObject("WScript.Shell").Run """' + exe + '"" live' + args + '", 0, False\r\n', encoding="utf-8")
+    script.write_text('CreateObject("WScript.Shell").Run """' + exe + '"" live' + args + '", 0, False\r\n', encoding="utf-16")  # BOM: wscript reads it as Unicode
     print(f"autostart on: Updraft starts when you sign in ({script})")
     return 0
 

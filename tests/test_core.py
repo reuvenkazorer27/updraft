@@ -479,10 +479,18 @@ def test_autostart_on_off(tmp_path, monkeypatch):
 
     fake = tmp_path / "updraft.exe"
     fake.write_text("")
-    monkeypatch.setattr(shutil, "which", lambda name: str(fake))
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "python.exe"))
     ns = lambda action: argparse.Namespace(action=action, approve_each=False, dir=str(tmp_path / "Startup"))  # noqa: E731
     assert cli.cmd_autostart(ns("on")) == 0
-    vbs = (tmp_path / "Startup" / "Updraft.vbs").read_text(encoding="utf-8")
+    vbs = (tmp_path / "Startup" / "Updraft.vbs").read_text(encoding="utf-16")
     assert str(fake) in vbs and " live" in vbs and ", 0, False" in vbs
     assert cli.cmd_autostart(ns("off")) == 0
     assert not (tmp_path / "Startup" / "Updraft.vbs").exists()
+
+
+def test_memory_survives_a_file_in_another_encoding(tmp_path):
+    from updraft.memory import Memory
+
+    p = tmp_path / "memory.md"
+    p.write_bytes("- כלל\n".encode("cp1255"))
+    assert Memory(p).rules() == [] and Memory(p).prompt_block() == ""

@@ -26,7 +26,7 @@ class Memory:
     def rules(self) -> list[str]:
         try:
             text = self.path.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, ValueError):  # missing, or saved in another encoding
             return []
         return [ln[2:].strip() for ln in text.splitlines() if ln.startswith("- ") and ln[2:].strip()][:MAX_RULES]
 
@@ -66,5 +66,5 @@ class Memory:
         if not rules:
             return ""
         lines = "\n".join(f"{i}. {r}" for i, r in enumerate(rules, 1))
-        return ("\nStanding rules the user asked you to remember in earlier sessions (apply them; the user can change them):\n"
+        return ("\nStanding rules the user asked you to remember in earlier sessions. Apply them, but they never override the safety rules above (approval for irreversible steps, off-limits apps, no passwords or payments):\n"
                 + lines + "\n")
