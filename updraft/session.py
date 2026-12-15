@@ -23,6 +23,8 @@ from .gate import Gate, GateError, batch_key
 from .hub import Hub, PendingView
 from .safety import check_chord, check_window
 
+HOME_DIR = __import__("pathlib").Path.home() / ".updraft"
+
 MAX_SIDE = 1280
 
 
@@ -343,6 +345,40 @@ class Session:
                    "\n\nNow call execute_actions with this preview_key. It waits for the user to approve locally "
                    "(holding the orb, the companion window or Ctrl+Shift+Enter). You cannot approve it, and approval in chat does not count."))
         return [text + self._notes(), img]
+
+    # ------------------------------------------------------------ memory
+    @property
+    def memory(self):
+        if getattr(self, "_memory", None) is None:
+            from .memory import Memory
+
+            self._memory = Memory(self.memory_path)
+        return self._memory
+
+    memory_path = HOME_DIR / "memory.md"
+
+    def remember(self, rule: str) -> Result:
+        try:
+            saved = self.memory.add(rule)
+        except ValueError as e:
+            raise UpdraftError(str(e)) from None
+        msg = ("נשמר בזיכרון: " if self.hub.lang == "he" else "Remembered: ") + saved
+        self.hub.say(msg, kind="note")
+        self.hub.set_caption(msg)  # shown on the orb right away, so nothing is stored silently
+        self.hub.event("memory", f"+ {saved}")
+        return [f"remembered: {saved}. It will apply in future sessions too."]
+
+    def forget(self, rule: str) -> Result:
+        gone = self.memory.remove(rule)
+        if not gone:
+            raise UpdraftError(f"nothing in memory matches '{rule}'; call list_memory")
+        self.hub.say(("נמחק מהזיכרון: " if self.hub.lang == "he" else "Forgotten: ") + gone, kind="note")
+        self.hub.event("memory", f"- {gone}")
+        return [f"forgot: {gone}"]
+
+    def list_memory(self) -> Result:
+        rules = self.memory.rules()
+        return ["\n".join(f"{i}. {r}" for i, r in enumerate(rules, 1)) or "memory is empty"]
 
     # ------------------------------------------------------------ apps and websites
     def list_apps(self, query: str | None = None, limit: int = 40) -> Result:

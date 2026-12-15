@@ -88,6 +88,46 @@ function stop() {
   rec = null; flush(); stopLevel();
 }
 
+// ---- spoken replies -------------------------------------------------------
+let lastSaid = Date.now() / 1000, speaking = false, resumeAfter = false;
+function cleanForSpeech(t) {
+  return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
+          .replace(/[`#_>]/g, '').replace(/\n+/g, '. ').slice(0, 600);
+}
+function pickVoice(code) {
+  const vs = speechSynthesis.getVoices().filter(x => x.lang && x.lang.toLowerCase().startsWith(code));
+  return vs.find(x => /natural|online/i.test(x.name)) || vs[0] || null;
+}
+function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  const he = /[\u0590-\u05FF]/.test(text);
+  const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
+  u.lang = he ? 'he-IL' : 'en-US';
+  const voice = pickVoice(he ? 'he' : 'en'); if (voice) u.voice = voice;
+  u.rate = 1.08;
+  u.onstart = () => {
+    speaking = true; post('speaking', {on: true});
+    if (on) { resumeAfter = true; on = false; try { rec && rec.abort(); } catch (e) {} stopLevel(); }  // don't listen to ourselves
+  };
+  const done = () => {
+    speaking = false; post('speaking', {on: false});
+    resumeAfter = false;
+    if (S && S.listening && !on) start();
+  };
+  u.onend = done; u.onerror = done;
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+function voiceTick() {
+  if (!S || !S.says) return;
+  for (const m of S.says) {
+    if (m.t <= lastSaid) continue;
+    lastSaid = m.t;
+    if (m.kind === 'answer' && S.voice) speak(m.text);
+  }
+  if (S.stopped && speaking) speechSynthesis.cancel();
+}
+speechSynthesis && speechSynthesis.getVoices();
+
 let fails = 0;
 async function loop() {
   for (;;) {
@@ -95,9 +135,13 @@ async function loop() {
       const r = await fetch(base + 'api/state?since=' + v);
       if (!r.ok) throw 0;
       S = await r.json(); v = S.v; fails = 0;
+      voiceTick();
       const wantLang = S.lang || 'he';
       if (wantLang !== lang) { lang = wantLang; if (on) { stop(); start(); } }
-      if (S.listening && !on) start();
+      if (S.listening && !on) {
+        if (!speaking) start();
+        else if (!resumeAfter) speechSynthesis.cancel();  // the user wants to talk: stop reading aloud
+      }
       else if (!S.listening && on) stop();
     } catch (e) {
       if (++fails > 8) { stop(); window.close(); return; }  // updraft is gone: don't linger in the background
