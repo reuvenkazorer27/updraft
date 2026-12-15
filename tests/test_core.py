@@ -1,0 +1,442 @@
+import threading
+import time
+
+import pytest
+
+from updraft.desktop.base import WindowInfo
+from updraft.desktop.mock import BTN_NEW, TEXT, MockDesktop
+from updraft.gate import Gate, GateError
+from updraft.hub import Hub
+from updraft.safety import check_chord, check_window
+from updraft.session import Session, UpdraftError
+
+
+# ---------------------------------------------------------------- gate
+def test_key_alone_never_executes():
+    g = Gate()
+    g.set_pending("pv-a", False)
+    with pytest.raises(GateError):
+        g.consume("pv-a")
+
+
+def test_approval_is_one_time_and_bound_to_batch():
+    g = Gate()
+    g.set_pending("pv-a", False)
+    g.authorize()
+    with pytest.raises(GateError):
+        g.consume("pv-b")  # wrong batch consumes the approval...
+    with pytest.raises(GateError):
+        g.consume("pv-a")  # ...and it is gone
+    g.set_pending("pv-a", False)
+    g.authorize()
+    g.consume("pv-a")
+    with pytest.raises(GateError):
+        g.consume("pv-a")
+
+
+def test_new_preview_invalidates_old_approval():
+    g = Gate()
+    g.set_pending("pv-a", False)
+    g.authorize()
+    g.set_pending("pv-b", False)
+    with pytest.raises(GateError):
+        g.consume("pv-a")
+
+
+def test_approval_expires():
+    g = Gate(ttl=0.05)
+    g.set_pending("pv-a", False)
+    g.authorize()
+    time.sleep(0.1)
+    with pytest.raises(GateError, match="expired"):
+        g.consume("pv-a")
+
+
+def test_irreversible_needs_hold_confirm():
+    g = Gate()
+    g.set_pending("pv-x", True)
+    with pytest.raises(GateError, match="irreversible"):
+        g.authorize()
+    g.authorize(confirm_irreversible=True)
+    g.consume("pv-x")
+
+
+def test_stop_blocks_until_fresh_approval():
+    g = Gate()
+    g.set_pending("pv-a", False)
+    g.authorize()
+    g.stop()
+    with pytest.raises(GateError):
+        g.consume("pv-a")
+    g.authorize()
+    g.consume("pv-a")
+
+
+# ---------------------------------------------------------------- safety
+@pytest.mark.parametrize("title,proc", [
+    ("updraft · לוח בקרה - Google Chrome", "chrome.exe"),
+    ("Windows PowerShell", "WindowsTerminal.exe"),
+    ("anything", "claude.exe"),
+    ("Run", "explorer.exe"),
+    ("בנק הפועלים - Microsoft Edge", "msedge.exe"),
+    ("Bitwarden", "Bitwarden.exe"),
+])
+def test_blocked_windows(title, proc):
+    assert check_window(title, proc)
+
+
+def test_normal_window_allowed():
+    assert check_window("Untitled - Notepad", "Notepad.exe") is None
+    assert check_window("מסמך1 - Word", "WINWORD.EXE") is None
+
+
+def test_shell_chords_blocked():
+    assert check_chord("win+r")
+    assert check_chord("WIN + X")
+    assert check_chord("ctrl+s") is None
+
+
+# ---------------------------------------------------------------- session on the virtual desktop
+def make():
+    d = MockDesktop()
+    g, h = Gate(), Hub("mock", log_dir=None)
+    h.log_path = None
+    return d, g, h, Session(d, g, h)
+
+
+def approve_later(g, confirm=False, delay=0.1):
+    def go():
+        time.sleep(delay)
+        g.authorize(confirm_irreversible=confirm)
+    threading.Thread(target=go, daemon=True).start()
+
+
+def key_of(res):
+    return res[0].split("preview_key: ")[1].split()[0]
+
+
+def test_coordinates_are_mapped_from_the_downscaled_frame():
+    d, g, h, s = make()
+    res = s.capture()
+    assert "1280x800" in res[0]  # 1600x1000 virtual screen, downscaled
+    # centre of the New-note button in FRAME pixels (screen / 1.25)
+    fx = (BTN_NEW[0] + BTN_NEW[2]) // 2 * 0.8
+    fy = (BTN_NEW[1] + BTN_NEW[3]) // 2 * 0.8
+    r = s.preview([{"type": "click", "x": fx, "y": fy}])
+    approve_later(g)
+    s.execute(key_of(r), 5)
+    assert d.note_created, "click landed outside the button: coordinates were not scaled"
+
+
+def test_full_flow_with_elements_and_hebrew():
+    d, g, h, s = make()
+    s.capture()
+    s.list_elements()
+    r = s.preview([{"type": "click", "element": "e1"}])
+    approve_later(g)
+    s.execute(key_of(r), 5)
+    s.capture()
+    r = s.preview([{"type": "click", "x": 400, "y": 300}, {"type": "type", "text": "שלום hello"}])
+    approve_later(g)
+    out = s.execute(key_of(r), 5)
+    assert "executed 2" in out[0]
+    assert d.note_text == "שלום hello"
+    assert isinstance(out[1], tuple)  # after-shot image
+
+
+def test_cancel_runs_nothing():
+    d, g, h, s = make()
+    s.capture()
+    r = s.preview([{"type": "click", "x": 100, "y": 70}])
+    threading.Timer(0.1, g.deny).start()
+    out = s.execute(key_of(r), 5)
+    assert "CANCELLED" in out[0]
+    assert d.applied == []
+
+
+def test_timeout_runs_nothing():
+    d, g, h, s = make()
+    s.capture()
+    r = s.preview([{"type": "click", "x": 100, "y": 70}])
+    out = s.execute(key_of(r), 1)
+    assert "No decision" in out[0]
+    assert d.applied == []
+
+
+def test_irreversible_requires_confirm():
+    d, g, h, s = make()
+    s.capture()
+    r = s.preview([{"type": "click", "x": 100, "y": 70, "irreversible": True}])
+    assert "IRREVERSIBLE" in r[0]
+    with pytest.raises(GateError):
+        g.authorize()
+    approve_later(g, confirm=True)
+    assert "executed 1" in s.execute(key_of(r), 5)[0]
+
+
+def test_stop_mid_batch():
+    d, g, h, s = make()
+    s.capture()
+    acts = [{"type": "click", "x": 100, "y": 70}, {"type": "wait", "ms": 600}, {"type": "click", "x": 500, "y": 400}]
+    r = s.preview(acts)
+    approve_later(g)
+    threading.Timer(0.5, g.stop).start()
+    out = s.execute(key_of(r), 5)
+    assert "STOPPED" in out[0]
+    assert len(d.applied) == 1
+
+
+def test_typing_first_needs_a_target():
+    d, g, h, s = make()
+    s.capture()
+    with pytest.raises(UpdraftError, match="window"):
+        s.preview([{"type": "type", "text": "hi"}])
+    r = s.preview([{"type": "type", "text": "hi"}], window="w1")
+    assert "preview_key" in r[0]
+
+
+def test_out_of_frame_and_bad_actions_refused():
+    d, g, h, s = make()
+    s.capture()
+    with pytest.raises(UpdraftError, match="outside"):
+        s.preview([{"type": "click", "x": 5000, "y": 10}])
+    with pytest.raises(UpdraftError, match="invalid"):
+        s.preview([{"type": "run_shell", "cmd": "calc"}])
+    with pytest.raises(UpdraftError, match="blocked"):
+        s.preview([{"type": "key", "key": "win+r"}], window="w1")
+
+
+class TerminalDesktop(MockDesktop):
+    def window_at(self, x, y):
+        return WindowInfo("w9", "Claude Code", "WindowsTerminal.exe")
+
+
+def test_refuses_terminal_targets():
+    d = TerminalDesktop()
+    g, h = Gate(), Hub("mock", log_dir=None)
+    h.log_path = None
+    s = Session(d, g, h)
+    s.capture()
+    with pytest.raises(UpdraftError, match="blocked"):
+        s.preview([{"type": "click", "x": 100, "y": 100}])
+
+
+class PasswordDesktop(MockDesktop):
+    def focused_is_password(self):
+        return True
+
+
+def test_refuses_typing_into_password_field():
+    d = PasswordDesktop()
+    g, h = Gate(), Hub("mock", log_dir=None)
+    h.log_path = None
+    s = Session(d, g, h)
+    s.capture()
+    r = s.preview([{"type": "click", "x": 400, "y": 300}, {"type": "type", "text": "hunter2"}])
+    approve_later(g)
+    out = s.execute(key_of(r), 5)
+    assert "password" in out[0]
+    assert all("type" not in a for a in d.applied)
+
+
+def test_user_notes_reach_the_model():
+    d, g, h, s = make()
+    h.add_note("goal", "פתח את המחשבון")
+    h.add_note("steer", "use the keyboard")
+    out = s.capture()[0]
+    assert "פתח את המחשבון" in out and "use the keyboard" in out
+    assert s.user_input()[0].startswith("no new")
+
+
+def test_zoom_makes_an_actionable_frame():
+    d, g, h, s = make()
+    s.capture()
+    z = s.zoom(80, 50, 300, 100)
+    assert "f2" in z[0]
+    # (0,0) of the zoom maps back to the region's origin on screen
+    f = s.frames["f2"]
+    assert f.to_screen(0, 0) == (100, 62)
+
+
+class FocusThiefDesktop(MockDesktop):
+    """The user clicks into another app between the click and the typing."""
+    def __init__(self):
+        super().__init__()
+        self.stolen = False
+
+    def apply(self, a):
+        super().apply(a)
+        if a.type == "click":
+            self.stolen = True
+
+    def foreground(self):
+        if self.stolen:
+            return WindowInfo("w2", "Inbox - Outlook", "OUTLOOK.EXE")
+        return super().foreground()
+
+    def list_windows(self):
+        return [super().foreground(), WindowInfo("w2", "Inbox - Outlook", "OUTLOOK.EXE")]
+
+
+def test_typing_refused_when_focus_moved_mid_batch():
+    d = FocusThiefDesktop()
+    g, h = Gate(), Hub("mock", log_dir=None)
+    h.log_path = None
+    s = Session(d, g, h)
+    s.capture()
+    r = s.preview([{"type": "click", "x": 400, "y": 300}, {"type": "type", "text": "secret plan"}])
+    approve_later(g)
+    out = s.execute(key_of(r), 5)
+    assert "NOT sent" in out[0]
+    assert d.note_text == ""
+
+
+# ---------------------------------------------------------------- autopilot (live mode)
+def test_autopilot_off_act_waits_for_the_human():
+    d, g, h, s = make()
+    s.capture()
+    out = s.act([{"type": "click", "x": 100, "y": 70}], wait_seconds=0.6)
+    assert "No decision" in out[0] and d.applied == []
+
+
+def test_autopilot_runs_reversible_at_once():
+    d, g, h, s = make()
+    g.autopilot = True
+    s.capture()
+    out = s.act([{"type": "click", "x": 100, "y": 70}, {"type": "type", "text": "שלום"}], comment="כותב")
+    assert "executed 2" in out[0] and len(d.applied) == 2
+
+
+def test_autopilot_never_covers_irreversible():
+    d, g, h, s = make()
+    g.autopilot = True
+    s.capture()
+    out = s.act([{"type": "click", "x": 100, "y": 70, "irreversible": True}], wait_seconds=0.6)
+    assert "No decision" in out[0] and d.applied == []
+    approve_later(g, confirm=True, delay=0.8)
+    s.capture()
+    out = s.act([{"type": "click", "x": 100, "y": 70, "irreversible": True}], wait_seconds=5)
+    assert "executed 1" in out[0]
+
+
+def test_autopilot_respects_stop_until_new_instruction():
+    d, g, h, s = make()
+    g.autopilot = True
+    g.stop()
+    s.capture()
+    out = s.act([{"type": "click", "x": 100, "y": 70}], wait_seconds=0.6)
+    assert d.applied == [] and "executed" not in out[0]
+    g.resume()
+    s.capture()
+    assert "executed 1" in s.act([{"type": "click", "x": 100, "y": 70}])[0]
+
+
+def test_brain_turns_stream_json_into_cards_and_captions():
+    from updraft.brain import Brain
+
+    h = Hub("mock")
+    b = Brain(h, "http://127.0.0.1:1/x/mcp")
+    b._handle({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "mcp__updraft__act", "input": {"comment": "פותח את היומן", "actions": []}}]}})
+    assert h.caption == "פותח את היומן"
+    b._handle({"type": "assistant", "message": {"content": [{"type": "text", "text": "הזזתי את הפגישה למחר."}]}})
+    assert h.says[-1]["text"] == "הזזתי את הפגישה למחר."
+    b._handle({"type": "result", "subtype": "success"})
+    assert h.caption == "" and h.brain == "ready"
+
+
+# ---------------------------------------------------------------- instant commands
+@pytest.mark.parametrize("text,kind,detail", [
+    ("גלול למטה", "scroll", -5), ("scroll up", "scroll", 5), ("טאב הבא", "key", "ctrl+tab"),
+    ("next tab", "key", "ctrl+tab"), ("תעתיק", "key", "ctrl+c"), ("חזור אחורה", "key", "alt+left"),
+    ("תפתח את ווטסאפ", "open", "ווטסאפ"), ("open notepad", "open", "notepad"), ("תקליד שלום עולם", "type", "שלום עולם"),
+])
+def test_instant_matches(text, kind, detail):
+    from updraft.instant import Instant
+
+    p = Instant().match(text)
+    assert p and p.kind == kind
+    assert detail in (p.dy, p.key, p.text)
+
+
+@pytest.mark.parametrize("text", [
+    "תפתח את היומן ותזיז את הפגישה למחר", "open my email and reply to Leah", "תפתח את המייל של לאה",
+    "כתוב מייל לאנה", "what should I prioritize?", "type a reply to Anna, then send it",
+])
+def test_tasks_go_to_claude(text):
+    from updraft.instant import Instant
+
+    assert Instant().match(text) is None
+
+
+def test_instant_again_repeats_scroll():
+    from updraft.instant import Instant
+
+    i = Instant()
+    i.match("גלול למטה")
+    assert i.match("עוד").kind == "scroll"
+
+
+def test_instant_runs_through_the_gate_on_mock():
+    from updraft.instant import Instant, run
+
+    d, g, h, s = make()
+    g.autopilot = True
+    assert "executed 1" in run(s, Instant().match("תקליד שלום"))
+    g.autopilot = False
+    assert "No decision" in s.act([{"type": "key", "key": "enter"}], window=s.desktop.foreground().id, wait_seconds=0.5)[0]
+
+
+@pytest.mark.parametrize("text,dy", [("יכול לרדת למטה קצת.", -3), ("תרד למטה", -5), ("can you scroll down please", -5),
+                                     ("תעלה למעלה", 5), ("אתה יכול לגלול למטה בבקשה", -5)])
+def test_instant_everyday_phrasing(text, dy):
+    from updraft.instant import Instant
+
+    p = Instant().match(text)
+    assert p and p.kind == "scroll" and p.dy == dy
+
+
+# ---------------------------------------------------------------- opening apps and websites
+def test_resolve_hebrew_and_english_names():
+    from updraft.apps import App, is_blocked, resolve
+
+    apps = [App("Outlook", "Microsoft.OutlookForWindows!App"), App("Outlook (classic)", "OUTLOOK.EXE"),
+            App("WhatsApp", "WhatsAppDesktop!App"), App("מחשבון", "Calculator!App"), App("Google Chrome", "Chrome"),
+            App("פנקס רשימות", "Notepad!App"), App("Notepad 8 - FREE Software!", "N8"), App("Windows PowerShell", "x\\powershell.exe")]
+    for q, want in [("אאוטלוק", "Outlook"), ("וואטסאפ", "WhatsApp"), ("calculator", "מחשבון"), ("מחשבון", "מחשבון"),
+                    ("כרום", "Google Chrome"), ("notepad", "פנקס רשימות"), ("את המחשבון", "מחשבון")]:
+        best, _ = resolve(q, apps)
+        assert best and best.name == want, (q, best)
+    assert is_blocked("Windows PowerShell", "x\\powershell.exe") and not is_blocked("Outlook")
+
+
+def test_open_app_and_url_go_through_the_gate():
+    d, g, h, s = make()
+    s.capture()
+    assert "No decision" in s.open_app("מחשבון", wait_seconds=0.5)[0] and d.applied == []
+    g.autopilot = True
+    assert s.open_app("calculator")[0].startswith("done: open app 'מחשבון'")
+    assert s.open_url("web.whatsapp.com")[0].startswith("done: open https://web.whatsapp.com")
+    assert d.applied == ["launch מחשבון", "open_url https://web.whatsapp.com"]
+
+
+@pytest.mark.parametrize("call", [
+    lambda s: s.open_app("powershell"), lambda s: s.open_url("http://127.0.0.1:47821/t/x/"),
+    lambda s: s.open_url("file:///C:/Windows"), lambda s: s.open_url("javascript:alert(1)"),
+    lambda s: s.open_app("no such app zzz"),
+])
+def test_open_refusals(call):
+    d, g, h, s = make()
+    g.autopilot = True
+    s.capture()
+    with pytest.raises(UpdraftError):
+        call(s)
+    assert d.applied == []
+
+
+def test_instant_open_websites():
+    from updraft.instant import Instant
+
+    assert Instant().match("תפתח את הוואטסאפ ווב").text == "web.whatsapp.com"
+    assert Instant().match("open gmail").text == "mail.google.com"
+    assert Instant().match("תפתח את האתר של העירייה") is None

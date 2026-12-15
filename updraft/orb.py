@@ -1,0 +1,806 @@
+"""The floating orb: Updraft's only on-screen presence in live mode.
+
+A small native, per-pixel-alpha window (no frame, no rectangle) that sits at
+the edge of the screen. It breathes when idle, shows your voice level as a
+ring while it listens, spins while Claude works, glows magenta when it needs
+your OK, and opens a small bubble next to itself only when there is
+something to say. Click = talk, hold = approve, drag = move, right-click =
+menu. Both windows are excluded from screen capture and refuse input that
+Updraft itself injected, so the agent can never press its own button.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import math
+import os
+import re
+import threading
+import time
+import webbrowser
+from ctypes import wintypes
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+from .gate import Gate, GateError
+from .hub import HOME, Hub
+
+try:
+    from bidi import get_display
+except Exception:  # pragma: no cover
+    def get_display(s, **_):
+        return s
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+                ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON)]
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
+                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+user32.DefWindowProcW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+user32.DefWindowProcW.restype = LRESULT
+user32.CreateWindowExW.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
+                                   wintypes.HINSTANCE, wintypes.LPVOID)
+user32.CreateWindowExW.restype = wintypes.HWND
+user32.RegisterClassExW.argtypes = (ctypes.POINTER(WNDCLASSEXW),)
+user32.UpdateLayeredWindow.argtypes = (wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT),
+                                       ctypes.POINTER(wintypes.SIZE), wintypes.HDC, ctypes.POINTER(wintypes.POINT),
+                                       wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD)
+user32.GetMessageExtraInfo.restype = LRESULT
+user32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, wintypes.LPVOID)
+user32.TrackPopupMenu.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  wintypes.HWND, wintypes.LPVOID)
+user32.AppendMenuW.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR)
+user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, wintypes.LPVOID)
+user32.LoadCursorW.restype = wintypes.HANDLE
+gdi32.CreateDIBSection.argtypes = (wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                   wintypes.HANDLE, wintypes.DWORD)
+gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+gdi32.SelectObject.argtypes = (wintypes.HDC, wintypes.HGDIOBJ)
+gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.DeleteObject.argtypes = (wintypes.HGDIOBJ,)
+gdi32.CreateCompatibleDC.restype = wintypes.HDC
+gdi32.DeleteDC.argtypes = (wintypes.HDC,)
+
+WS_POPUP = 0x80000000
+WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x8, 0x80, 0x08000000
+WM_DESTROY, WM_TIMER, WM_MOUSEMOVE = 0x0002, 0x0113, 0x0200
+WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR, WM_MOUSEACTIVATE = 0x0201, 0x0202, 0x0205, 0x0020, 0x0021
+MA_NOACTIVATE = 3
+HWND_TOPMOST = wintypes.HWND(-1)
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
+ULW_ALPHA = 2
+UPDRAFT_TAG = 0x5C1D
+
+# palette (matches the control room)
+INK = (11, 9, 32)
+INK2 = (23, 18, 63)
+UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 31, 224), (221, 15, 107)
+
+TEXT = {
+    "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתעצרו לרגע", "thinking": "עובד",
+           "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
+           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי",
+           "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
+           "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
+    "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you pause", "thinking": "Working",
+           "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
+           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot",
+           "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
+           "m_quit": "Quit Updraft", "hello": "Hi! Click me or press Ctrl+Space and talk"},
+}
+_HEB = re.compile(r"[\u0590-\u05FF]")
+
+
+def _font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
+    windir = os.environ.get("WINDIR", r"C:\Windows")
+    for name in (("segoeuib.ttf", "seguisb.ttf") if bold else ("segoeui.ttf",)):
+        p = Path(windir) / "Fonts" / name
+        if p.is_file():
+            return ImageFont.truetype(str(p), size)
+    return ImageFont.load_default()
+
+
+def _premul_bgra(img: Image.Image) -> bytes:
+    r, g, b, a = img.split()
+    r, g, b = (ImageChops.multiply(c, a) for c in (r, g, b))
+    return Image.merge("RGBA", (b, g, r, a)).tobytes()
+
+
+class Layer:
+    """One per-pixel-alpha top-level window."""
+
+    def __init__(self, cls: str, title: str) -> None:
+        ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        self.hwnd = user32.CreateWindowExW(ex, cls, title, WS_POPUP, 0, 0, 1, 1, None, None,
+                                           kernel32.GetModuleHandleW(None), None)
+        if not os.environ.get("UPDRAFT_SHOW_IN_CAPTURE"):
+            user32.SetWindowDisplayAffinity(self.hwnd, 0x11)  # never in the screenshots Claude sees
+        self.pos = (0, 0)
+        self.size = (1, 1)
+        self.visible = False
+
+    def show(self, img: Image.Image, x: int, y: int) -> None:
+        w, h = img.size
+        hdc = gdi32.CreateCompatibleDC(None)
+        bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        hbmp = gdi32.CreateDIBSection(hdc, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        if not hbmp:
+            gdi32.DeleteDC(hdc)
+            return
+        data = _premul_bgra(img)
+        ctypes.memmove(bits, data, len(data))
+        old = gdi32.SelectObject(hdc, hbmp)
+        blend = BLENDFUNCTION(0, 0, 255, 1)
+        user32.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(wintypes.POINT(x, y)), ctypes.byref(wintypes.SIZE(w, h)),
+                                   hdc, ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(blend), ULW_ALPHA)
+        gdi32.SelectObject(hdc, old)
+        gdi32.DeleteObject(hbmp)
+        gdi32.DeleteDC(hdc)
+        self.pos, self.size = (x, y), (w, h)
+        if not self.visible:
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)
+            self.visible = True
+
+    def hide(self) -> None:
+        if self.visible:
+            user32.ShowWindow(self.hwnd, 0)
+            self.visible = False
+
+
+class Orb:
+    BOX = 104      # css px of the orb window (orb + glow)
+    D = 52         # css px orb diameter
+
+    def __init__(self, hub: Hub, gate: Gate, room_url: str, work_area: tuple[int, int, int, int], scale: float) -> None:
+        self.hub, self.gate, self.room_url = hub, gate, room_url
+        self.wa = work_area
+        self.k = scale
+        self.ss = 2  # supersampling
+        self.thread = threading.Thread(target=self._run, daemon=True, name="updraft-orb")
+        self.t0 = time.monotonic()
+        self.levels = [0.0] * 40
+        self.press = None          # (t, cursor, window pos)
+        self.dragging = False
+        self.hold_from = None
+        self.pop_until = 0.0
+        self.last_brain = None
+        self.dismissed_t = 0.0
+        self.answer_until = 0.0
+        self.hello_until = time.monotonic() + 6
+        self._bubble_sig = None
+        self._cache: dict = {}
+        self._prefs = HOME / "orb.json"
+        self.menu_open = False
+        self.menu_hover = None
+        self.menu_rects: list = []
+
+    # ------------------------------------------------------------------ setup
+    def start(self) -> None:
+        self.thread.start()
+
+    def _run(self) -> None:
+        self._proc = WNDPROC(self._wndproc)
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        wc.lpfnWndProc = self._proc
+        wc.hInstance = kernel32.GetModuleHandleW(None)
+        wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(32649))  # hand
+        wc.lpszClassName = "UpdraftOrb"
+        user32.RegisterClassExW(ctypes.byref(wc))
+        self.orb = Layer("UpdraftOrb", "updraft · orb")
+        self.bubble = Layer("UpdraftOrb", "updraft · bubble")
+        self.menu = Layer("UpdraftOrb", "updraft · menu")
+        self.px = round(self.BOX * self.k)
+        self.x, self.y = self._initial_pos()
+        user32.SetTimer(self.orb.hwnd, 1, 33, None)
+        self._frame()
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def _initial_pos(self) -> tuple[int, int]:
+        l, t, r, b = self.wa
+        try:
+            p = json.loads(self._prefs.read_text(encoding="utf-8"))
+            x, y = int(p["x"]), int(p["y"])
+            if l - self.px // 2 <= x <= r - self.px // 2 and t <= y <= b - self.px // 2:
+                return x, y
+        except Exception:
+            pass
+        m = round(10 * self.k)
+        return r - self.px - m, b - self.px - m
+
+    def _save_pos(self) -> None:
+        try:
+            self._prefs.write_text(json.dumps({"x": self.x, "y": self.y}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def T(self, key: str) -> str:
+        return TEXT.get(self.hub.lang, TEXT["en"])[key]
+
+    # ------------------------------------------------------------------ input
+    def _wndproc(self, hwnd, msg, wparam, lparam):
+        try:
+            if msg == WM_TIMER:
+                self._frame()
+                return 0
+            if msg == WM_MOUSEACTIVATE:
+                return MA_NOACTIVATE
+            if msg in (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP) and (user32.GetMessageExtraInfo() & 0xFFFF) == UPDRAFT_TAG:
+                return 0  # our own injected input: the agent never presses its own button
+            if hwnd == self.menu.hwnd:
+                cx, cy = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
+                if msg == WM_MOUSEMOVE:
+                    hv = self._menu_hit(cx, cy)
+                    if hv != self.menu_hover:
+                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith("lang") else hv
+                        self._render_menu()
+                    return 0
+                if msg == WM_LBUTTONUP:
+                    self._menu_click(self._menu_hit(cx, cy))
+                    return 0
+                if msg == WM_LBUTTONDOWN:
+                    return 0
+            if msg == WM_LBUTTONDOWN:
+                if self.menu_open:
+                    self._close_menu()
+                if hwnd == self.bubble.hwnd:
+                    self.dismissed_t = time.time()
+                    self.answer_until = 0
+                    self.hello_until = 0
+                    return 0
+                pt = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                self.press = (time.monotonic(), (pt.x, pt.y), (self.x, self.y))
+                self.dragging = False
+                if self.hub.pending is not None:
+                    self.hold_from = time.monotonic()
+                user32.SetCapture(hwnd)
+                return 0
+            if msg == WM_MOUSEMOVE and self.press:
+                pt = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                dx, dy = pt.x - self.press[1][0], pt.y - self.press[1][1]
+                if self.dragging or abs(dx) + abs(dy) > 6 * self.k:
+                    self.dragging = True
+                    self.hold_from = None
+                    self.x, self.y = self.press[2][0] + dx, self.press[2][1] + dy
+                return 0
+            if msg == WM_LBUTTONUP and self.press:
+                user32.ReleaseCapture()
+                was_drag, held = self.dragging, self.hold_from
+                self.press, self.dragging, self.hold_from = None, False, None
+                if was_drag:
+                    self._save_pos()
+                elif held is None:
+                    self._toggle_listen()
+                return 0
+            if msg == WM_RBUTTONUP and hwnd == self.orb.hwnd:
+                self._menu()
+                return 0
+            if msg == WM_DESTROY:
+                user32.PostQuitMessage(0)
+                return 0
+        except Exception:
+            pass
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _toggle_listen(self) -> None:
+        self.hello_until = 0
+        self.hub.listening = not self.hub.listening
+        if self.hub.listening:
+            self.gate.resume()
+        self.hub.bump()
+
+    # ------------------------------------------------------------------ menu
+    def _menu(self) -> None:
+        if self.menu_open:
+            self._close_menu()
+            return
+        self.menu_open = True
+        self.menu_hover = None
+        self._render_menu()
+
+    def _close_menu(self) -> None:
+        self.menu_open = False
+        self.menu_hover = None
+        self.menu.hide()
+
+    def _menu_items(self) -> list[tuple]:
+        h = self.hub
+        items = [("talk", self.T("m_stoplisten") if h.listening else self.T("m_talk"), "Ctrl Space", "mic")]
+        if h.pending is not None:
+            items.append(("cancel", self.T("m_cancel"), "", "x"))
+        items.append(("stop", self.T("m_stop").split(" (")[0], "Esc Esc", "stop"))
+        items.append(("-",))
+        items.append(("auto", self.T("m_auto"), "", "bolt"))
+        items.append(("lang", "", "", "globe"))
+        items.append(("room", self.T("m_room"), "", "window"))
+        items.append(("-",))
+        items.append(("quit", self.T("m_quit"), "", "power"))
+        return items
+
+    def _icon(self, d: ImageDraw.ImageDraw, kind: str, cx: float, cy: float, r: float, col, lw: int) -> None:
+        if kind == "mic":
+            d.rounded_rectangle((cx - r * 0.35, cy - r * 0.9, cx + r * 0.35, cy + r * 0.15), radius=r * 0.35, outline=col, width=lw)
+            d.arc((cx - r * 0.7, cy - r * 0.6, cx + r * 0.7, cy + r * 0.55), 15, 165, fill=col, width=lw)
+            d.line((cx, cy + r * 0.55, cx, cy + r * 0.9), fill=col, width=lw)
+        elif kind == "stop":
+            d.rounded_rectangle((cx - r * 0.55, cy - r * 0.55, cx + r * 0.55, cy + r * 0.55), radius=r * 0.18, fill=col)
+        elif kind == "x":
+            d.line((cx - r * 0.55, cy - r * 0.55, cx + r * 0.55, cy + r * 0.55), fill=col, width=lw)
+            d.line((cx - r * 0.55, cy + r * 0.55, cx + r * 0.55, cy - r * 0.55), fill=col, width=lw)
+        elif kind == "bolt":
+            d.polygon([(cx + r * 0.15, cy - r * 0.95), (cx - r * 0.6, cy + r * 0.12), (cx - r * 0.02, cy + r * 0.12),
+                       (cx - r * 0.18, cy + r * 0.95), (cx + r * 0.6, cy - r * 0.15), (cx + r * 0.02, cy - r * 0.15)], fill=col)
+        elif kind == "globe":
+            d.ellipse((cx - r * 0.85, cy - r * 0.85, cx + r * 0.85, cy + r * 0.85), outline=col, width=lw)
+            d.ellipse((cx - r * 0.38, cy - r * 0.85, cx + r * 0.38, cy + r * 0.85), outline=col, width=lw)
+            d.line((cx - r * 0.85, cy, cx + r * 0.85, cy), fill=col, width=lw)
+        elif kind == "window":
+            d.rounded_rectangle((cx - r * 0.85, cy - r * 0.7, cx + r * 0.85, cy + r * 0.7), radius=r * 0.2, outline=col, width=lw)
+            d.line((cx - r * 0.85, cy - r * 0.25, cx + r * 0.85, cy - r * 0.25), fill=col, width=lw)
+        elif kind == "power":
+            d.arc((cx - r * 0.8, cy - r * 0.7, cx + r * 0.8, cy + r * 0.9), -60, 240, fill=col, width=lw)
+            d.line((cx, cy - r * 0.95, cx, cy + r * 0.1), fill=col, width=lw)
+
+    def _render_menu(self) -> None:
+        k, S = self.k, 2
+        u = lambda v: round(v * k * S)  # noqa: E731  css px -> supersampled px
+        rtl = self.hub.lang == "he"
+        items = self._menu_items()
+        W = u(272)
+        pad, row, sep = u(8), u(42), u(13)
+        head = u(46)
+        H = head + sum(sep if it[0] == "-" else row for it in items) + pad
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=u(18), fill=(16, 13, 44, 246), outline=(255, 255, 255, 36), width=S)
+        f_head, f_item, f_hint = _font(True, u(14)), _font(False, u(14.5)), _font(False, u(11.5))
+        mx = (lambda x: W - x) if rtl else (lambda x: x)
+
+        def text(x_start, y, t, f, col, anchor_end=False):
+            vis = get_display(t, base_dir="R") if _HEB.search(t) else t
+            tw = d.textlength(vis, font=f)
+            if rtl != anchor_end:
+                d.text((x_start - tw, y), vis, font=f, fill=col)
+            else:
+                d.text((x_start, y), vis, font=f, fill=col)
+
+        # header: brand + live state
+        state = self._state()
+        dot = {"idle": (120, 118, 160), "listening": CYAN, "thinking": BLUE, "pending": HOT, "alert": HOT}[state]
+        cy = head // 2 + u(2)
+        d.ellipse((mx(u(20)) - u(4), cy - u(4), mx(u(20)) + u(4), cy + u(4)), fill=dot + (255,))
+        text(mx(u(32)), cy - u(9), "Updraft", f_head, (244, 243, 255, 255))
+        sub = {"idle": ("מוכן", "Ready"), "listening": ("מקשיב", "Listening"), "thinking": ("עובד", "Working"),
+               "pending": ("ממתין לאישור", "Needs your OK"), "alert": ("נעצר", "Stopped")}[state][0 if rtl else 1]
+        text(mx(W - u(16)), cy - u(7), sub, f_hint, (150, 148, 200, 255), anchor_end=True)
+        d.line((u(12), head - S, W - u(12), head - S), fill=(255, 255, 255, 22), width=S)
+
+        self.menu_rects = []
+        y = head
+        for it in items:
+            if it[0] == "-":
+                d.line((u(14), y + sep // 2, W - u(14), y + sep // 2), fill=(255, 255, 255, 20), width=S)
+                y += sep
+                continue
+            key, label, hint, icon = it
+            r0 = (u(6), y + u(2), W - u(6), y + row - u(2))
+            hover = self.menu_hover == key
+            danger = key in ("stop", "quit", "cancel")
+            if hover:
+                d.rounded_rectangle(r0, radius=u(11), fill=((221, 15, 107, 60) if danger else (90, 43, 255, 70)))
+            col = (255, 150, 190, 255) if danger and key != "stop" else (236, 234, 255, 255)
+            icol = HOT + (255,) if key == "stop" else (col if danger else (170, 190, 255, 255))
+            cyy = y + row // 2
+            self._icon(d, icon, mx(u(26)), cyy, u(8), icol, max(2, u(1.7)))
+            if key == "lang":
+                # segmented control: עברית | English
+                seg_w, seg_h = u(96), u(28)
+                x_he = mx(u(46)) - (seg_w if rtl else 0)
+                for j, (code, name) in enumerate((("he", "עברית"), ("en", "English"))):
+                    jj = j if not rtl else j
+                    sx = (u(46) + jj * (seg_w + u(6))) if not rtl else (W - u(46) - (jj + 1) * seg_w - jj * u(6))
+                    on = self.hub.lang == code
+                    d.rounded_rectangle((sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2), radius=seg_h // 2,
+                                        fill=((90, 43, 255, 255) if on else (255, 255, 255, 14)),
+                                        outline=(255, 255, 255, 40 if not on else 0), width=S)
+                    vis = get_display(name, base_dir="R") if _HEB.search(name) else name
+                    tw = d.textlength(vis, font=f_hint)
+                    d.text((sx + (seg_w - tw) / 2, cyy - u(8)), vis, font=f_hint, fill=(255, 255, 255, 255 if on else 170))
+                    self.menu_rects.append((f"lang:{code}", (sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2)))
+                y += row
+                continue
+            text(mx(u(46)), cyy - u(10), label, f_item, col)
+            if key == "auto":
+                on = self.gate.autopilot
+                tw_, th_ = u(36), u(20)
+                tx = mx(W - u(16)) - (0 if rtl else tw_)
+                d.rounded_rectangle((tx, cyy - th_ // 2, tx + tw_, cyy + th_ // 2), radius=th_ // 2,
+                                    fill=(CYAN + (255,)) if on else (255, 255, 255, 40))
+                kx = tx + (tw_ - th_ // 2 - u(2) if on else th_ // 2 + u(2))
+                d.ellipse((kx - u(7), cyy - u(7), kx + u(7), cyy + u(7)), fill=(255, 255, 255, 255))
+            elif hint:
+                hf = _font(False, u(10.5))
+                tw = d.textlength(hint, font=hf)
+                hx = mx(W - u(16)) - (0 if rtl else tw)
+                d.rounded_rectangle((hx - u(6), cyy - u(10), hx + tw + u(6), cyy + u(10)), radius=u(6),
+                                    outline=(255, 255, 255, 40), width=S)
+                d.text((hx, cyy - u(7)), hint, font=hf, fill=(170, 168, 210, 255))
+            self.menu_rects.append((key, r0))
+            y += row
+        out = img.resize((W // S, H // S), Image.LANCZOS)
+        self.menu_rects = [(key, tuple(v / S for v in r)) for key, r in self.menu_rects]
+        # place it beside the orb, on the side with room
+        l, t, r, b = self.wa
+        mw, mh = out.size
+        x = self.x - mw + round(18 * self.k) if self.x + self.px // 2 > (l + r) / 2 else self.x + self.px - round(18 * self.k)
+        y = self.y + self.px // 2 - mh + round(20 * self.k)
+        x, y = max(l + 4, min(r - mw - 4, x)), max(t + 4, min(b - mh - 4, y))
+        self.menu.show(out, x, y)
+
+    def _menu_hit(self, cx: int, cy: int) -> str | None:
+        for key, (x0, y0, x1, y1) in self.menu_rects:
+            if x0 <= cx <= x1 and y0 <= cy <= y1:
+                return key
+        return None
+
+    def _menu_click(self, key: str | None) -> None:
+        h = self.hub
+        if key is None:
+            return
+        if key.startswith("lang:"):
+            h.lang = key.split(":", 1)[1]
+            h.bump()
+            self._render_menu()  # stay open so the switch is visible
+            return
+        if key == "auto":
+            self.gate.autopilot = not self.gate.autopilot
+            h.event("policy", "autopilot on" if self.gate.autopilot else "approve every step")
+            self._render_menu()
+            return
+        self._close_menu()
+        if key == "talk":
+            self._toggle_listen()
+        elif key in ("stop", "cancel"):
+            self.stop_all()
+        elif key == "room":
+            webbrowser.open(self.room_url)
+        elif key == "quit":
+            h.quit = True
+            h.bump()
+
+    def stop_all(self) -> None:
+        self.hub.listening = False
+        self.gate.stop()
+        self.gate.deny()
+        if self.hub.on_interrupt:
+            self.hub.on_interrupt()
+        self.hub.event("stop", "■ STOP")
+        self.hub.set_status("■ STOPPED", working=False)
+
+    # ------------------------------------------------------------------ state
+    def _state(self) -> str:
+        h = self.hub
+        if h.pending is not None:
+            return "pending"
+        if h.listening:
+            return "listening"
+        if h.brain in ("thinking", "starting"):
+            return "thinking"
+        if h.brain == "error" or (self.gate.stopped and h.brain != "thinking"):
+            return "alert"
+        return "idle"
+
+    def _frame(self) -> None:
+        h = self.hub
+        now = time.monotonic()
+        if self.last_brain == "thinking" and h.brain == "ready":
+            self.pop_until = now + 0.5
+            self.answer_until = now + 14
+        self.last_brain = h.brain
+        lv = float(getattr(h, "level", 0.0) or 0.0)
+        self.levels = self.levels[1:] + [lv if h.listening else lv * 0.0]
+        if self.hold_from is not None:
+            need = 1.2 if (h.pending is not None and h.pending.irreversible) else 0.45
+            if now - self.hold_from >= need:
+                self.hold_from = None
+                self.press = None
+                user32.ReleaseCapture()
+                try:
+                    self.gate.authorize(confirm_irreversible=True)
+                    h.event("approve", "✓ approved on the orb")
+                except GateError as e:
+                    h.event("error", str(e))
+        if self.menu_open:
+            pressed = any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x01, 0x02))
+            if user32.GetAsyncKeyState(0x1B) & 0x8000:
+                self._close_menu()
+            elif pressed:
+                pt = wintypes.POINT()
+                user32.GetCursorPos(ctypes.byref(pt))
+                mx0, my0 = self.menu.pos
+                mw, mh = self.menu.size
+                in_menu = mx0 <= pt.x <= mx0 + mw and my0 <= pt.y <= my0 + mh
+                in_orb = self.x <= pt.x <= self.x + self.px and self.y <= pt.y <= self.y + self.px
+                if not in_menu and not in_orb:
+                    self._close_menu()
+        self.orb.show(self._draw_orb(now), self.x, self.y)
+        self._update_bubble(now)
+
+    # ------------------------------------------------------------------ drawing
+    def _base(self, key, fn):
+        if key not in self._cache:
+            self._cache[key] = fn()
+        return self._cache[key]
+
+    def _draw_orb(self, now: float) -> Image.Image:
+        k, ss = self.k, self.ss
+        N = self.px * ss
+        c = N / 2
+        r = self.D / 2 * k * ss
+        state = self._state()
+        t = now - self.t0
+        img = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+
+        # glow
+        glow_col = {"idle": UV, "listening": CYAN, "thinking": BLUE, "pending": HOT, "alert": HOT}[state]
+        breath = 0.55 + 0.25 * math.sin(t * 2.0)
+        if state == "listening":
+            breath = 0.55 + min(1.0, max(self.levels[-6:]) * 1.6) * 0.45
+        elif state == "pending":
+            breath = 0.6 + 0.4 * (0.5 + 0.5 * math.sin(t * 5))
+
+        def mk_glow():
+            g = Image.new("L", (N, N), 0)
+            ImageDraw.Draw(g).ellipse((c - r * 1.18, c - r * 1.18, c + r * 1.18, c + r * 1.18), fill=255)
+            return g.filter(ImageFilter.GaussianBlur(r * 0.32))
+        glow = self._base(("glow", N), mk_glow)
+        a = glow.point(lambda v: int(v * breath * 0.85))
+        img.paste(Image.new("RGBA", (N, N), glow_col + (255,)), (0, 0), a)
+
+        # body
+        def mk_body():
+            b = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+            d = ImageDraw.Draw(b)
+            for i in range(24):
+                f = i / 23
+                rr = r * (1 - f * 0.96)
+                col = tuple(int(INK2[j] * (1 - f) + INK[j] * f) for j in range(3))
+                off = r * 0.18 * f
+                d.ellipse((c - rr - off * 0.6, c - rr - off, c + rr - off * 0.6, c + rr - off), fill=col + (255,))
+            mask = Image.new("L", (N, N), 0)
+            ImageDraw.Draw(mask).ellipse((c - r, c - r, c + r, c + r), fill=255)
+            b.putalpha(mask)
+            return b
+        img.alpha_composite(self._base(("body", N), mk_body))
+
+        d = ImageDraw.Draw(img)
+        w = max(2, round(2.6 * k * ss))
+
+        # ring
+        def mk_ring():
+            ring = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(ring)
+            cols = [UV, BLUE, CYAN, VIO, UV]
+            for deg in range(0, 360, 2):
+                f = deg / 360 * 4
+                i = int(f)
+                u = f - i
+                col = tuple(int(cols[i][j] * (1 - u) + cols[i + 1][j] * u) for j in range(3))
+                rd.arc((c - r, c - r, c + r, c + r), deg, deg + 3, fill=col + (255,), width=w)
+            return ring
+        if state in ("idle", "thinking"):
+            speed = 40 if state == "idle" else 300
+            ring = self._base(("ring", N), mk_ring).rotate(-(t * speed) % 360, resample=Image.BICUBIC, center=(c, c))
+            if state == "thinking":
+                m = Image.new("L", (N, N), 0)
+                a0 = (t * 420) % 360
+                ImageDraw.Draw(m).pieslice((0, 0, N, N), a0, a0 + 250, fill=255)
+                ring.putalpha(ImageChops.multiply(ring.getchannel("A"), m))
+            img.alpha_composite(ring)
+        elif state == "listening":
+            n = len(self.levels)
+            for i, lv in enumerate(self.levels):
+                ang = -math.pi / 2 + i / n * math.tau
+                ln = r * (0.10 + min(1.0, lv * 1.8) * 0.42)
+                x0, y0 = c + math.cos(ang) * (r + w), c + math.sin(ang) * (r + w)
+                x1, y1 = c + math.cos(ang) * (r + w + ln), c + math.sin(ang) * (r + w + ln)
+                d.line((x0, y0, x1, y1), fill=CYAN + (235,), width=max(2, round(2.2 * k * ss)))
+            d.ellipse((c - r, c - r, c + r, c + r), outline=CYAN + (255,), width=w)
+        elif state in ("pending", "alert"):
+            d.ellipse((c - r, c - r, c + r, c + r), outline=HOT + (255,), width=w)
+            if self.hold_from is not None:
+                need = 1.2 if (self.hub.pending is not None and self.hub.pending.irreversible) else 0.45
+                p = min(1.0, (now - self.hold_from) / need)
+                rr = r + w * 2.2
+                d.arc((c - rr, c - rr, c + rr, c + rr), -90, -90 + 360 * p, fill=(255, 255, 255, 255), width=w * 2)
+
+        # glyph
+        g = r * 0.36
+        white = (255, 255, 255, 255)
+        if state == "thinking":
+            for i in range(3):
+                ph = math.sin(t * 6 - i * 0.7)
+                yy = c - ph * r * 0.08
+                xx = c + (i - 1) * r * 0.32
+                rr = r * (0.085 + 0.02 * (ph + 1) / 2)
+                d.ellipse((xx - rr, yy - rr, xx + rr, yy + rr), fill=white)
+        elif state == "pending":
+            lw = max(2, round(3 * k * ss))
+            d.line((c - g * 0.75, c + g * 0.05, c - g * 0.15, c + g * 0.6, c + g * 0.85, c - g * 0.55), fill=white, width=lw, joint="curve")
+        elif state == "alert":
+            lw = max(2, round(3 * k * ss))
+            d.rounded_rectangle((c - g * 0.5, c - g * 0.5, c + g * 0.5, c + g * 0.5), radius=g * 0.15, fill=white)
+        else:
+            lw = max(2, round(2.4 * k * ss))
+            mw, mh = g * 0.62, g * 1.15
+            d.rounded_rectangle((c - mw / 2, c - mh * 0.75, c + mw / 2, c + mh * 0.25), radius=mw / 2,
+                                outline=white, width=lw, fill=white if state == "listening" else None)
+            d.arc((c - g * 0.62, c - g * 0.75, c + g * 0.62, c + g * 0.62), 20, 160, fill=white, width=lw)
+            d.line((c, c + g * 0.62, c, c + g * 0.95), fill=white, width=lw)
+
+        out = img.resize((self.px, self.px), Image.LANCZOS)
+        if now < self.pop_until:  # a little hop when a task finishes
+            s = 1 + 0.12 * math.sin((1 - (self.pop_until - now) / 0.5) * math.pi)
+            big = out.resize((round(self.px * s),) * 2, Image.LANCZOS)
+            o = (big.width - self.px) // 2
+            out = big.crop((o, o, o + self.px, o + self.px))
+        return out
+
+    # ------------------------------------------------------------------ bubble
+    def _bubble_content(self, now: float):
+        h = self.hub
+        state = self._state()
+        if state == "pending":
+            p = h.pending
+            lines = [a.replace(" [IRREVERSIBLE]", "") for a in p.actions[:3]]
+            return ("pending", self.T("need"), p.comment or "", lines, self.T("hold"))
+        if state == "listening":
+            heard = (getattr(h, "heard", "") or "").strip()
+            return ("listening", self.T("listening"), heard or self.T("speak"), [], self.T("pause") if heard else "")
+        if state == "thinking":
+            last_you = next((x["text"] for x in reversed(h.says) if x["kind"] == "you"), "")
+            return ("thinking", h.caption or self.T("thinking"), last_you, [], "")
+        last = h.says[-1] if h.says else None
+        if last and last["kind"] in ("answer", "error") and last["t"] > self.dismissed_t and now < self.answer_until:
+            return ("answer" if last["kind"] == "answer" else "alert", "", last["text"], [], "")
+        if state == "alert" and h.brain == "error" and last and last["t"] > self.dismissed_t:
+            return ("alert", "", last["text"], [], "")
+        if now < self.hello_until:
+            return ("hello", "", self.T("hello"), [], "")
+        return None
+
+    def _update_bubble(self, now: float) -> None:
+        content = self._bubble_content(now)
+        if content is None:
+            self._bubble_sig = None
+            self.bubble.hide()
+            return
+        sig = (content, self.x, self.y, self.hub.lang)
+        if sig == self._bubble_sig and self.bubble.visible:
+            return
+        self._bubble_sig = sig
+        img = self._draw_bubble(*content)
+        bx, by = self._bubble_pos(img.size)
+        self.bubble.show(img, bx, by)
+
+    def _bubble_pos(self, size) -> tuple[int, int]:
+        bw, bh = size
+        l, t, r, b = self.wa
+        cx, cy = self.x + self.px // 2, self.y + self.px // 2
+        gap = round(2 * self.k)
+        if cx > (l + r) / 2:
+            x = self.x - bw + round(14 * self.k) - gap
+        else:
+            x = self.x + self.px - round(14 * self.k) + gap
+        y = cy - bh // 2
+        y = max(t + 4, min(b - bh - 4, y))
+        return x, y
+
+    def _wrap(self, text: str, font, maxw: int, draw) -> list[str]:
+        out = []
+        for para in text.split("\n"):
+            words, line = para.split(" "), ""
+            for wd in words:
+                cand = (line + " " + wd).strip()
+                if draw.textlength(cand, font=font) <= maxw or not line:
+                    line = cand
+                else:
+                    out.append(line)
+                    line = wd
+            out.append(line)
+        return out
+
+    def _draw_bubble(self, kind, title, body, lines, foot) -> Image.Image:
+        k = self.k
+        S = 2
+        pad = round(14 * k) * S
+        maxw = round(300 * k) * S
+        f_title = _font(True, round(12.5 * k * S))
+        f_body = _font(kind in ("thinking",), round(15 * k * S))
+        f_mono = ImageFont.truetype(str(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "consola.ttf"), round(11.5 * k * S)) \
+            if (Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "consola.ttf").is_file() else f_title
+        f_foot = _font(False, round(11.5 * k * S))
+        scratch = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+        body = re.sub(r"\*\*(.+?)\*\*", r"\1", body or "")
+        body = re.sub(r"^\s*[-*]\s+", "• ", body, flags=re.M)
+        blines = self._wrap(body, f_body, maxw, scratch)[:9] if body else []
+        if len(self._wrap(body, f_body, maxw, scratch)) > 9:
+            blines[-1] = blines[-1][: max(0, len(blines[-1]) - 1)] + "…"
+        flines = self._wrap(foot, f_foot, maxw, scratch) if foot else []
+        rows = []
+        if title:
+            rows.append(("title", title, f_title))
+        rows += [("body", ln, f_body) for ln in blines]
+        rows += [("mono", ln[:48], f_mono) for ln in lines]
+        rows += [("foot", ln, f_foot) for ln in flines]
+        def lh(f):
+            return round(f.size * 1.42)
+        width = 0
+        for kind_r, txt, f in rows:
+            vis = get_display(txt, base_dir="R") if _HEB.search(txt) else txt
+            width = max(width, scratch.textlength(vis, font=f))
+        W = int(min(maxw, width) + pad * 2)
+        H = int(sum(lh(f) for _, _, f in rows) + pad * 2 - (rows and lh(rows[-1][2]) * 0.18 or 0))
+        W = max(W, round(120 * k) * S)
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        accent = {"pending": HOT, "listening": CYAN, "thinking": BLUE, "alert": HOT}.get(kind, UV)
+        rad = round(18 * k) * S
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=rad, fill=(16, 13, 44, 244), outline=(255, 255, 255, 34), width=S)
+        y = pad
+        rtl_default = self.hub.lang == "he"
+        for kind_r, txt, f in rows:
+            is_rtl = bool(_HEB.search(txt)) or (rtl_default and kind_r in ("title", "foot") and not txt.isascii())
+            vis = get_display(txt, base_dir="R") if _HEB.search(txt) else txt
+            col = {"title": accent + (255,), "body": (244, 243, 255, 255), "mono": (200, 198, 235, 255),
+                   "foot": (190, 188, 225, 255)}[kind_r]
+            if kind_r == "title" and kind == "thinking":
+                col = (255, 255, 255, 255)
+            tw = d.textlength(vis, font=f)
+            x = W - pad - tw if (is_rtl and kind_r != "mono") else pad
+            d.text((x, y), vis, font=f, fill=col)
+            y += lh(f)
+        return img.resize((W // S, H // S), Image.LANCZOS)
+
+
+def work_area() -> tuple[int, int, int, int]:
+    r = wintypes.RECT()
+    user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
+    return r.left, r.top, r.right, r.bottom
+
+
+def system_scale() -> float:
+    try:
+        return user32.GetDpiForSystem() / 96.0
+    except Exception:
+        return 1.0

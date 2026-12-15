@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="he">
+<head>
+<meta charset="utf-8">
+<title>updraft · ear</title>
+</head>
+<body style="background:#0B0920;color:#fff;font:14px system-ui">
+<p id="st">updraft speech engine</p>
+<script>
+const base = location.pathname.replace(/ear\/?$/, '');
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const STOP_WORDS = /^(עצור|תעצור|די|עצרי|stop|stop it|cancel)[.!]?$/i;
+let S = null, v = -1, rec = null, on = false, heard = '', interim = '', timer = null, lang = 'he';
+let audio = null, levelTimer = 0;
+
+function post(path, body) {
+  return fetch(base + 'api/' + path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body || {})}).catch(() => {});
+}
+function show() { post('heard', {text: (heard + ' ' + interim).trim()}); }
+
+function flush() {
+  clearTimeout(timer);
+  const text = (heard + ' ' + interim).trim();
+  heard = ''; interim = '';
+  post('heard', {text: ''});
+  if (!text) return;
+  if (STOP_WORDS.test(text)) { post('interrupt'); post('listen', {on: false}); return; }
+  post('say', {text});
+}
+
+async function startLevel() {
+  try {
+    if (!audio) {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+      const ctx = new AudioContext(); const an = ctx.createAnalyser(); an.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(an);
+      audio = {stream, ctx, an, buf: new Uint8Array(an.fftSize)};
+    }
+    clearInterval(levelTimer);
+    levelTimer = setInterval(() => {
+      audio.an.getByteTimeDomainData(audio.buf);
+      let s = 0; for (const x of audio.buf) { const d = (x - 128) / 128; s += d * d; }
+      post('level', {v: Math.min(1, Math.sqrt(s / audio.buf.length) * 4)});
+    }, 70);
+  } catch (e) { document.getElementById('st').textContent = 'mic: ' + e; }
+}
+function stopLevel() {
+  clearInterval(levelTimer); post('level', {v: 0});
+  if (audio) { audio.stream.getTracks().forEach(t => t.stop()); audio.ctx.close(); audio = null; }
+}
+
+function start() {
+  if (!SR) { post('heard', {text: 'speech recognition unavailable'}); return; }
+  on = true; heard = ''; interim = '';
+  rec = new SR();
+  rec.lang = lang === 'he' ? 'he-IL' : 'en-US';
+  rec.continuous = true; rec.interimResults = true;
+  rec.onresult = e => {
+    let fin = '', mid = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) fin += t; else mid += t;
+    }
+    if (fin) heard = (heard + ' ' + fin).trim();
+    interim = mid;
+    show();
+    clearTimeout(timer); timer = setTimeout(flush, 1100);
+  };
+  rec.onerror = e => {
+    document.getElementById('st').textContent = 'error: ' + e.error;
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { on = false; post('listen', {on: false}); }
+  };
+  rec.onend = () => { if (on) { try { rec.start(); } catch (e) {} } };
+  try { rec.start(); } catch (e) {}
+  startLevel();
+}
+function stop() {
+  on = false;
+  try { rec && rec.stop(); } catch (e) {}
+  rec = null; flush(); stopLevel();
+}
+
+let fails = 0;
+async function loop() {
+  for (;;) {
+    try {
+      const r = await fetch(base + 'api/state?since=' + v);
+      if (!r.ok) throw 0;
+      S = await r.json(); v = S.v; fails = 0;
+      const wantLang = S.lang || 'he';
+      if (wantLang !== lang) { lang = wantLang; if (on) { stop(); start(); } }
+      if (S.listening && !on) start();
+      else if (!S.listening && on) stop();
+    } catch (e) {
+      if (++fails > 8) { stop(); window.close(); return; }  // updraft is gone: don't linger in the background
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  }
+}
+loop();
+</script>
+</body>
+</html>

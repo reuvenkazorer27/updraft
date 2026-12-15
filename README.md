@@ -1,0 +1,215 @@
+<div align="center">
+
+# Updraft
+
+**Talk to your Windows PC. Claude does the clicking.**
+
+A small floating orb for Windows. Click it, say what you want in **English or Hebrew**,
+and Claude Code opens apps, clicks, types and scrolls for you.<br>
+It runs on your **Claude subscription**, so there's no API key and no per-token bill.
+
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-5A2BFF?style=flat-square)
+![Claude Code](https://img.shields.io/badge/Claude%20Code-your%20subscription-14C4FF?style=flat-square)
+![Python](https://img.shields.io/badge/Python-3.10%2B-5A2BFF?style=flat-square)
+![English · Hebrew](https://img.shields.io/badge/English%20%C2%B7%20%D7%A2%D7%91%D7%A8%D7%99%D7%AA-RTL%20ready-14C4FF?style=flat-square)
+![License: MIT](https://img.shields.io/badge/License-MIT-DD0F6B?style=flat-square)
+
+<img src="docs/orb-states.png" alt="The Updraft orb listening, working, answering and asking for approval, in English and Hebrew" width="100%">
+
+[Requirements](#requirements) · [Install](#install) · [Using the orb](#using-the-orb) · [How it works](#how-it-works) · [Safety](#safety) · [Dependencies](#dependencies) · [עברית](#בעברית)
+
+</div>
+
+---
+
+## What it is
+
+Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-code) use your Windows desktop.
+
+- 🎙️ **Just talk.** Click the orb or press `Ctrl+Space` and speak. When you pause, the request is sent. You don't need to type anything.
+- ⚡ **It acts quickly.** Ordinary steps run right away, and a short caption beside the orb shows what it's doing.
+- ✋ **It asks before anything that matters.** Sending, deleting, buying, publishing and paying always wait for you to hold the orb.
+- 🇮🇱 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
+- 🫧 **It stays small.** It's one 52 px orb that you can drag anywhere. It has no window and no dashboard, and it stays out of screenshots.
+
+> *"Open Outlook and tell me what's urgent"* · *"תפתח את וואטסאפ"* · *"Scroll down a bit"* · *"תחפש בגוגל מזג אוויר בתל אביב"*
+
+## Requirements
+
+| You need | Why |
+|---|---|
+| **Windows 10 or 11** | Updraft drives the real Windows desktop: input, windows, UI Automation and the Start-menu app list. It isn't built for macOS or Linux. |
+| **A Claude subscription** (Pro or Max) with **[Claude Code](https://claude.com/claude-code)** installed and signed in | Updraft starts the `claude` CLI you already use, so the work runs on your plan. Check it with `claude --version`. |
+| **Microsoft Edge** | Edge's built-in speech recognition powers the microphone, in Hebrew (`he-IL`) and English (`en-US`). Edge comes with Windows. |
+| **Python 3.10+** | [python.org](https://www.python.org/downloads/windows/). Tick *"Add python.exe to PATH"* during setup. |
+| **A microphone** | Any headset or built-in mic. |
+
+## Install
+
+```powershell
+git clone https://github.com/reuvenkazorer27/updraft.git
+cd updraft
+python -m venv $HOME\.updraft\venv
+& $HOME\.updraft\venv\Scripts\python.exe -m pip install .
+```
+
+This installs Updraft and its [dependencies](#dependencies) into its own virtual environment, so nothing else on your machine changes.
+
+Check that the machine is ready, then start:
+
+```powershell
+& $HOME\.updraft\venv\Scripts\updraft.exe doctor
+& $HOME\.updraft\venv\Scripts\updraft.exe live
+```
+
+The orb appears in the bottom corner of your screen. Click it and start talking.
+
+> **Tip:** add `$HOME\.updraft\venv\Scripts` to your PATH so you can simply type `updraft live`.
+
+## Using the orb
+
+| Do this | What happens |
+|---|---|
+| **Click** or `Ctrl+Space` | Start or stop listening |
+| **Talk, then pause** | Your request is sent |
+| **Hold** the orb | Approve a step that's waiting for you |
+| **Right-click** | Open the menu |
+| **Drag** | Move it anywhere (it remembers where) |
+| `Esc` `Esc`, or say *"stop"* / *"עצור"* | Stop everything right now |
+
+<div align="center">
+<img src="docs/menu.png" alt="The right-click menu in English and Hebrew" width="560">
+</div>
+
+From the menu you can switch between **English** and **עברית** with one tap, turn autopilot on or off, open the control room to type a task instead of saying it, or quit.
+
+**What the orb shows**
+
+| Look | Meaning |
+|---|---|
+| Slowly turning gradient ring | Ready |
+| Cyan ring that moves with your voice | Listening |
+| Spinning arc and dots, with a caption | Working |
+| Magenta ring with a check mark | Waiting for your OK |
+| A small bubble next to it | The answer |
+
+## How it works
+
+```
+ you ──voice──▶  Edge speech recognition (he-IL / en-US)
+                        │
+                        ▼
+                  Updraft orb ──▶ instant commands (scroll, back, new tab, open app…) run locally in ~0.3 s
+                        │
+                        ▼
+      claude -p  (your subscription, one long-lived session)
+                        │  MCP over local HTTP (127.0.0.1, secret token)
+                        ▼
+      Updraft tools: open_app · open_url · capture_screen · list_elements · act …
+                        │
+                        ▼
+          safety gate ──▶ Windows input (SendInput, UI Automation)
+```
+
+- **Opening things is direct.** `open_app` finds installed apps by everyday name ("אאוטלוק", "WhatsApp", "מחשבון", "Word") from the Start menu's own app list, then launches the app or brings it to the front if it's already open. `open_url` opens websites in your default browser. Neither goes through the Win key or the Start menu, which is a common reason other agents get stuck.
+- **Common commands are instant.** Scroll, back, new tab, copy, zoom, "open X" and "again" are recognized locally and run in a fraction of a second, through the same safety gate. Everything else goes to Claude.
+- **Coordinates are accurate on any display.** Clicks map from the screenshot Claude sees back to real pixels, including at 150% scaling and on 4K.
+- **One conversation.** The Claude session stays open while the orb runs, so follow-ups like *"now reply to the second one"* keep their context.
+
+## Safety
+
+Updraft is built so the agent **cannot approve its own actions**.
+
+- **Autopilot** (on by default) runs ordinary steps immediately. Anything marked irreversible (send, submit, delete, buy, publish, pay) **always** waits for you to hold the orb. Only you can change this policy, from the menu. Claude can't change it. Use `updraft live --approve-each` to approve every single step.
+- **STOP always wins.** `Esc Esc` (physical keys only), saying *"stop"*, or the menu stops everything. Touching the keyboard or mouse while it acts also pauses it.
+- **Some things are off-limits:** password managers, banking and payment sites, security and UAC prompts, terminals, PowerShell, the Run dialog, Claude itself, and Updraft's own windows. Password fields are never typed into, and typing stops if the window in front changes mid-step.
+- **Updraft can't see or approve itself.** Its windows are left out of every screenshot, and the orb ignores any input that Updraft generated.
+- **Claude's tools are limited.** The live session can use only Updraft's tools. Shell, file-editing and web tools are disabled for it.
+- **Your screen stays in your conversation.** Screenshots go only into your own Claude session. Speech recognition uses Edge's online service (Microsoft). Every step is logged locally in `~/.updraft/sessions/`.
+
+## Dependencies
+
+Installed automatically by `pip install .`:
+
+| Package | Used for |
+|---|---|
+| [`mcp`](https://pypi.org/project/mcp/) ≥ 2.0 | The Model Context Protocol server that gives Claude Code Updraft's tools |
+| [`uvicorn`](https://pypi.org/project/uvicorn/) | Serves the MCP tools to the live Claude session over local HTTP |
+| [`mss`](https://pypi.org/project/mss/) | Fast screenshots on every monitor |
+| [`Pillow`](https://pypi.org/project/pillow/) | Image processing and drawing the orb, bubbles and menu |
+| [`python-bidi`](https://pypi.org/project/python-bidi/) | Correct right-to-left rendering of Hebrew text |
+| [`uiautomation`](https://pypi.org/project/uiautomation/) | Windows UI Automation: real names of buttons, fields and menus |
+
+Everything else comes from the Python standard library and from Windows itself (`ctypes` calls into `user32`, `gdi32` and `kernel32` for input, windows and the layered orb). Outside Python, Updraft uses the **`claude`** CLI (Claude Code) and **Microsoft Edge**. For development, add [`pytest`](https://pypi.org/project/pytest/) with `pip install -e ".[dev]"`.
+
+## Other ways to use it
+
+| Command | What it does |
+|---|---|
+| `updraft live` | The floating voice orb (main mode) |
+| `updraft live --mock` | Try it on a virtual desktop without touching your real one |
+| `updraft live --approve-each` | No autopilot: approve every step |
+| `updraft go "task"` | Classic Claude Code in the terminal, with every step approved in a small window |
+| `updraft install` | Register Updraft with Claude Code permanently (MCP server and `/updraft` skill). Preview with `--dry-run`; undo with `updraft uninstall` |
+| `updraft doctor` | Check that this machine is ready |
+| `updraft demo` | A scripted run on the virtual desktop, with frames saved to a folder |
+
+<details>
+<summary><b>MCP tools</b></summary>
+
+| Tool | |
+|---|---|
+| `open_app` / `list_apps` | Open or find an installed app by name, in Hebrew or English |
+| `open_url` | Open a website in the default browser |
+| `screen_info` · `capture_screen` · `zoom` | See the screen |
+| `list_windows` · `list_elements` | Windows, and UI Automation elements with their exact names |
+| `act` | Preview and run a batch of steps under your policy |
+| `preview_actions` · `execute_actions` | The same in two calls |
+| `show_on_screen` | Draw markers on your screen for "show me how" |
+| `user_input` | Read what you said or typed while it worked |
+
+</details>
+
+<details>
+<summary><b>Troubleshooting</b></summary>
+
+- **The orb doesn't hear me:** check that Edge has microphone permission and that the right mic is the Windows default. Switch the language from the right-click menu if it's listening for the other one.
+- **"claude not found":** install Claude Code and sign in, then run `updraft doctor`.
+- **It paused by itself:** you touched the keyboard or mouse while it was acting. That's deliberate. Just ask again.
+- **An app won't open by name:** say the name the Start menu shows for it, or ask *"what apps do I have with X"*.
+
+</details>
+
+## Development
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest
+```
+
+There are 68 tests covering the approval gate, autopilot, safety rules, app resolution in Hebrew and English, instant commands, the live session protocol and the MCP server end to end.
+
+---
+
+<div dir="rtl">
+
+## בעברית
+
+**Updraft** הוא כדור קטן שצף על המסך ב-Windows. לוחצים עליו (או `Ctrl+Space`), אומרים בעברית או באנגלית מה רוצים, ו-Claude Code פותח אפליקציות, לוחץ, מקליד וגולל בשבילכם.
+
+- **עובד עם המנוי שלכם ל-Claude.** משתמש ב-Claude Code שכבר מחובר אצלכם, בלי מפתח API.
+- **מיועד ל-Windows 10/11.** דרושים גם Microsoft Edge לזיהוי הדיבור ו-Python 3.10 ומעלה.
+- **עברית מלאה.** דיבור, תשובות, כיתוביות ותפריט, עם כיוון ימין-לשמאל תקין. אפשר לעבור לאנגלית בלחיצה מהתפריט.
+- **בטוח.** פעולות רגילות רצות מיד. שליחה, מחיקה, קנייה ותשלום מחכים שתחזיקו את הכדור. `Esc Esc` או "עצור" עוצרים הכל.
+
+להתקנה ראו [Install](#install) למעלה, ואז הריצו `updraft live`.
+
+</div>
+
+---
+
+## License
+
+[MIT](LICENSE). The bundled fonts (Rubik, Heebo, Noto Sans Hebrew) are under the SIL Open Font License, and their license files are included next to them.
+
+Updraft is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Anthropic, Microsoft or OpenAI. "Claude" and "Claude Code" are trademarks of Anthropic. The floating-orb idea was inspired by [coucou](https://github.com/louis-cfm/coucou), and the instant-command idea by [freefall](https://github.com/walidboulanouar/freefall); no code was copied.

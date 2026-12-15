@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "updraft"
+version = "1.0.0"
+description = "Talk to your Windows PC in Hebrew or English and Claude Code operates it, on your Claude subscription. A floating voice orb with a human safety gate."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+keywords = ["claude", "claude-code", "mcp", "computer-use", "voice", "windows", "hebrew", "agent"]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: Microsoft :: Windows :: Windows 10",
+  "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Programming Language :: Python :: 3",
+  "Natural Language :: Hebrew",
+  "Natural Language :: English",
+]
+dependencies = [
+  "mcp>=2.0",
+  "mss>=9",
+  "pillow>=10",
+  "python-bidi>=0.6",
+  "uiautomation>=2.0; sys_platform == 'win32'",
+  "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+updraft = "updraft.cli:main"
+
+[tool.setuptools]
+packages = ["updraft", "updraft.desktop"]
+
+[tool.setuptools.package-data]
+updraft = ["skill.md", "assets/*", "web/*.html", "web/assets/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
