@@ -11,12 +11,12 @@ It runs on your **Claude subscription**, so there's no API key and no per-token 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-5A2BFF?style=flat-square)
 ![Claude Code](https://img.shields.io/badge/Claude%20Code-your%20subscription-14C4FF?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-5A2BFF?style=flat-square)
-![English · Hebrew](https://img.shields.io/badge/English%20%C2%B7%20%D7%A2%D7%91%D7%A8%D7%99%D7%AA-RTL%20ready-14C4FF?style=flat-square)
+![English · Hebrew](https://img.shields.io/badge/English%20%C2%B7%20Hebrew-RTL%20ready-14C4FF?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-DD0F6B?style=flat-square)
 
 <img src="docs/orb-states.png" alt="The Updraft orb listening, working, answering and asking for approval, in English and Hebrew" width="100%">
 
-[Requirements](#requirements) · [Install](#install) · [Using the orb](#using-the-orb) · [How it works](#how-it-works) · [Safety](#safety) · [Dependencies](#dependencies) · [עברית](#בעברית)
+[Requirements](#requirements) · [Install](#install) · [Using the orb](#using-the-orb) · [How it works](#how-it-works) · [Safety](#safety) · [Dependencies](#dependencies)
 
 </div>
 
@@ -32,7 +32,7 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 - 🇮🇱 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
 - 🫧 **It stays small.** It's one 52 px orb that you can drag anywhere. It has no window and no dashboard, and it stays out of screenshots.
 
-> *"Open Outlook and tell me what's urgent"* · *"תפתח את וואטסאפ"* · *"Scroll down a bit"* · *"תחפש בגוגל מזג אוויר בתל אביב"*
+> *"Open Outlook and tell me what's urgent"* · *"Open WhatsApp"* · *"Scroll down a bit"* · *"Search Google for the weather in Tel Aviv"*
 
 ## Requirements
 
@@ -75,13 +75,13 @@ The orb appears in the bottom corner of your screen. Click it and start talking.
 | **Hold** the orb | Approve a step that's waiting for you |
 | **Right-click** | Open the menu |
 | **Drag** | Move it anywhere (it remembers where) |
-| `Esc` `Esc`, or say *"stop"* / *"עצור"* | Stop everything right now |
+| `Esc` `Esc`, or say *"stop"* | Stop everything right now |
 
 <div align="center">
 <img src="docs/menu.png" alt="The right-click menu in English and Hebrew" width="560">
 </div>
 
-From the menu you can switch between **English** and **עברית** with one tap, turn autopilot on or off, open the control room to type a task instead of saying it, or quit.
+From the menu you can switch between **English** and **Hebrew** with one tap, turn autopilot on or off, open the control room to type a task instead of saying it, or quit.
 
 **What the orb shows**
 
@@ -111,7 +111,7 @@ From the menu you can switch between **English** and **עברית** with one tap
           safety gate ──▶ Windows input (SendInput, UI Automation)
 ```
 
-- **Opening things is direct.** `open_app` finds installed apps by everyday name ("אאוטלוק", "WhatsApp", "מחשבון", "Word") from the Start menu's own app list, then launches the app or brings it to the front if it's already open. `open_url` opens websites in your default browser. Neither goes through the Win key or the Start menu, which is a common reason other agents get stuck.
+- **Opening things is direct.** `open_app` finds installed apps by everyday name, in English or Hebrew ("Outlook", "WhatsApp", "Calculator", "Word") from the Start menu's own app list, then launches the app or brings it to the front if it's already open. `open_url` opens websites in your default browser. Neither goes through the Win key or the Start menu, which is a common reason other agents get stuck.
 - **Common commands are instant.** Scroll, back, new tab, copy, zoom, "open X" and "again" are recognized locally and run in a fraction of a second, through the same safety gate. Everything else goes to Claude.
 - **Coordinates are accurate on any display.** Clicks map from the screenshot Claude sees back to real pixels, including at 150% scaling and on 4K.
 - **One conversation.** The Claude session stays open while the orb runs, so follow-ups like *"now reply to the second one"* keep their context.
@@ -188,23 +188,6 @@ python -m pytest
 ```
 
 There are 68 tests covering the approval gate, autopilot, safety rules, app resolution in Hebrew and English, instant commands, the live session protocol and the MCP server end to end.
-
----
-
-<div dir="rtl">
-
-## בעברית
-
-**Updraft** הוא כדור קטן שצף על המסך ב-Windows. לוחצים עליו (או `Ctrl+Space`), אומרים בעברית או באנגלית מה רוצים, ו-Claude Code פותח אפליקציות, לוחץ, מקליד וגולל בשבילכם.
-
-- **עובד עם המנוי שלכם ל-Claude.** משתמש ב-Claude Code שכבר מחובר אצלכם, בלי מפתח API.
-- **מיועד ל-Windows 10/11.** דרושים גם Microsoft Edge לזיהוי הדיבור ו-Python 3.10 ומעלה.
-- **עברית מלאה.** דיבור, תשובות, כיתוביות ותפריט, עם כיוון ימין-לשמאל תקין. אפשר לעבור לאנגלית בלחיצה מהתפריט.
-- **בטוח.** פעולות רגילות רצות מיד. שליחה, מחיקה, קנייה ותשלום מחכים שתחזיקו את הכדור. `Esc Esc` או "עצור" עוצרים הכל.
-
-להתקנה ראו [Install](#install) למעלה, ואז הריצו `updraft live`.
-
-</div>
 
 ---
 
