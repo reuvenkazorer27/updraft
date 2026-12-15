@@ -43,7 +43,7 @@ async function startLevel() {
       audio.an.getByteTimeDomainData(audio.buf);
       let s = 0; for (const x of audio.buf) { const d = (x - 128) / 128; s += d * d; }
       const lv = Math.min(1, Math.sqrt(s / audio.buf.length) * 4);
-      if (lv > 0.12) lastVoice = Date.now();
+      if (lv > 0.12 && !speaking && Date.now() > echoUntil) lastVoice = Date.now();
       post('level', {v: lv});
     }, 70);
   } catch (e) { document.getElementById('st').textContent = 'mic: ' + e; }
@@ -53,13 +53,19 @@ function stopLevel() {
   if (audio) { audio.stream.getTracks().forEach(t => t.stop()); audio.ctx.close(); audio = null; }
 }
 
+// Stop listening by itself after half a minute with nothing said (and nothing going on).
+const IDLE_OFF_MS = 30000;
+let lastActivity = Date.now();
 setInterval(() => {
   if (on && (heard || interim) && Date.now() - lastVoice > PAUSE_MS) flush();
+  const busy = speaking || heard || interim || (S && (S.brain === 'thinking' || S.pending));
+  if (busy) lastActivity = Date.now();
+  else if (on && Date.now() - lastActivity > IDLE_OFF_MS) { post('listen', {on: false}); lastActivity = Date.now(); }
 }, 200);
 
 function start() {
   if (!SR) { post('heard', {text: 'speech recognition unavailable'}); return; }
-  on = true; heard = ''; interim = ''; lastVoice = Date.now();
+  on = true; heard = ''; interim = ''; lastVoice = Date.now(); lastActivity = Date.now();
   rec = new SR();
   rec.lang = lang === 'he' ? 'he-IL' : 'en-US';
   rec.continuous = true; rec.interimResults = true;
@@ -69,10 +75,16 @@ function start() {
       const t = e.results[i][0].transcript;
       if (e.results[i].isFinal) fin += t; else mid += t;
     }
+    if (!words(fin + ' ' + mid).length && !fin.trim() && !mid.trim()) return;  // noise: no words at all
+    if (speaking || Date.now() < echoUntil) {
+      // while it talks, the mic also hears the reply: ignore that, but a real voice interrupts it
+      if (isEcho(fin + ' ' + mid)) return;
+      if (speaking) { speechSynthesis.cancel(); post('speaking', {on: false}); }
+    }
     if (fin) heard = (heard + ' ' + fin).trim();
     interim = mid;
     show();
-    lastVoice = Date.now();
+    lastVoice = Date.now(); lastActivity = Date.now();
   };
   rec.onerror = e => {
     document.getElementById('st').textContent = 'error: ' + e.error;
@@ -89,7 +101,19 @@ function stop() {
 }
 
 // ---- spoken replies -------------------------------------------------------
-let lastSaid = Date.now() / 1000, speaking = false, resumeAfter = false, wasListening = false;
+let lastSaid = Date.now() / 1000, speaking = false, wasListening = false, spokenWords = new Set(), echoUntil = 0;
+function words(t) {
+  return t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 1);
+}
+// Is this recognized text just our own voice coming back through the speakers?
+function isEcho(t) {
+  if (STOP_WORDS.test(t.trim())) return false;    // "stop" always counts
+  const ws = words(t);
+  if (ws.length === 0) return true;
+  if (ws.length < 2) return true;                  // a lone word is too weak to interrupt on
+  const hit = ws.filter(w => spokenWords.has(w)).length;
+  return hit / ws.length >= 0.5;
+}
 function cleanForSpeech(t) {
   return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
           .replace(/[`#_>]/g, '').replace(/\n+/g, '. ').slice(0, 600);
@@ -101,19 +125,17 @@ function pickVoice(code) {
 function speak(text) {
   if (!window.speechSynthesis) return;
   if (on && (heard || interim || Date.now() - lastVoice < 800)) return;  // never talk over the user
+  spokenWords = new Set(words(text));
   const he = /[\u0590-\u05FF]/.test(text);
   const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.lang = he ? 'he-IL' : 'en-US';
   const voice = pickVoice(he ? 'he' : 'en'); if (voice) u.voice = voice;
   u.rate = 1.08;
-  u.onstart = () => {
-    speaking = true; post('speaking', {on: true});
-    if (on) { resumeAfter = true; on = false; try { rec && rec.abort(); } catch (e) {} stopLevel(); }  // don't listen to ourselves
-  };
+  u.onstart = () => { speaking = true; post('speaking', {on: true}); };
   const done = () => {
     speaking = false; post('speaking', {on: false});
-    resumeAfter = false;
-    if (S && S.listening && !on) start();
+    echoUntil = Date.now() + 1500;  // the recognizer can deliver the tail of our own reply a moment later
+    lastActivity = Date.now();
   };
   u.onend = done; u.onerror = done;
   speechSynthesis.cancel(); speechSynthesis.speak(u);

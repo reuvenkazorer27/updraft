@@ -196,7 +196,9 @@ class Orb:
         self._cache: dict = {}
         self._prefs = HOME / "orb.json"
         # the agent cursor: where Updraft is about to act (set from the session thread)
-        self.cur_target: tuple | None = None   # (x, y, label, danger, t_set)
+        self.cur_target: tuple | None = None   # (x, y, label, danger, t_set, glide_s)
+        self.cur_trail: list = []
+        self.cur_dur = 0.3
         self.cur_pos: tuple[float, float] | None = None
         self.cur_from: tuple[float, float] | None = None
         self.cur_t0 = 0.0
@@ -481,80 +483,159 @@ class Orb:
         self.menu.show(out, x, y)
 
     # ------------------------------------------------------------------ agent cursor
-    GLIDE_S = 0.32
+    # An original take on a "signature" agent cursor: it travels along a soft arc
+    # (not a straight line), settles with a little spring, squishes and ripples on
+    # the click, leaves a short fading trail and carries an "Updraft" name tag plus
+    # the step it is about to do. Click-through, and never in Claude's screenshots.
+    IDLE_HIDE_S = 6.0
 
-    def point(self, x: int, y: int, label: str = "", danger: bool = False) -> None:
-        """Thread-safe: glide the agent cursor to (x, y) and ripple there."""
-        self.cur_target = (float(x), float(y), label, danger, time.monotonic())
+    def glide_seconds(self, x: float, y: float) -> float:
+        fx, fy = self.cur_pos or (x - 120 * self.k, y + 90 * self.k)
+        dist = math.hypot(x - fx, y - fy)
+        return max(0.24, min(0.55, 0.2 + dist / 2600))
+
+    def point(self, x: int, y: int, label: str = "", danger: bool = False) -> float:
+        """Thread-safe: glide the agent cursor to (x, y). Returns how long the glide takes."""
+        dur = self.glide_seconds(x, y)
+        self.cur_target = (float(x), float(y), label, danger, time.monotonic(), dur)
+        return dur
+
+    def _cursor_path(self, p: float):
+        (fx, fy), (tx, ty), (cx1, cy1), (cx2, cy2) = self.cur_from, self.cur_to, self.cur_c1, self.cur_c2
+        q = 1 - p
+        x = q ** 3 * fx + 3 * q * q * p * cx1 + 3 * q * p * p * cx2 + p ** 3 * tx
+        y = q ** 3 * fy + 3 * q * q * p * cy1 + 3 * q * p * p * cy2 + p ** 3 * ty
+        return x, y
 
     def _cursor_tick(self, now: float) -> None:
         tgt = self.cur_target
         if not tgt:
             return
-        x, y, label, danger, t_set = tgt
-        if t_set != self.cur_seen:  # a new target: start gliding from where we are
+        x, y, label, danger, t_set, dur = tgt
+        if t_set != self.cur_seen:  # a new target: plan an arc from where we are
             self.cur_seen = t_set
-            self.cur_from = self.cur_pos or (x - 90 * self.k, y + 70 * self.k)
-            self.cur_t0 = now
-        p = min(1.0, (now - self.cur_t0) / self.GLIDE_S)
-        e = 1 - (1 - p) ** 3
-        fx, fy = self.cur_from or (x, y)
-        cx, cy = fx + (x - fx) * e, fy + (y - fy) * e
+            fx, fy = self.cur_pos or (x - 120 * self.k, y + 90 * self.k)
+            dx, dy = x - fx, y - fy
+            dist = math.hypot(dx, dy) or 1.0
+            nx, ny = -dy / dist, dx / dist  # perpendicular: bow the path to one side
+            bow = min(160 * self.k, dist * 0.25) * (1 if dx >= 0 else -1)
+            self.cur_from, self.cur_to = (fx, fy), (x, y)
+            self.cur_c1 = (fx + dx * 0.3 + nx * bow, fy + dy * 0.3 + ny * bow)
+            self.cur_c2 = (fx + dx * 0.7 + nx * bow * 0.6, fy + dy * 0.7 + ny * bow * 0.6)
+            self.cur_t0, self.cur_dur = now, dur
+            self.cur_trail = []
+        t = (now - self.cur_t0) / max(0.05, self.cur_dur)
+        if t < 1:
+            # ease-out with a small spring overshoot at the end
+            e = 1 - (1 - t) ** 3
+            e = e + math.sin(t * math.pi) * 0.04 * t
+            cx, cy = self._cursor_path(min(1.0, e))
+        else:
+            cx, cy = self.cur_to
         self.cur_pos = (cx, cy)
-        since = now - self.cur_t0 - self.GLIDE_S
-        if since > 2.2:  # fade out after a quiet moment
-            alpha = max(0.0, 1 - (since - 2.2) / 0.5)
+        self.cur_trail = (self.cur_trail + [(cx, cy, now)])[-10:]
+        since = now - self.cur_t0 - self.cur_dur  # time since arrival (= the click)
+        alpha = 1.0
+        if since > self.IDLE_HIDE_S:
+            alpha = max(0.0, 1 - (since - self.IDLE_HIDE_S) / 0.6)
             if alpha <= 0:
                 self.cursor.hide()
                 self.cur_target = None
                 self.cur_pos = None
                 return
-        else:
-            alpha = 1.0
-        img, hx, hy = self._draw_cursor(label, danger, max(0.0, since), alpha)
-        self.cursor.show(img, round(cx - hx), round(cy - hy))
+        moving = t < 1
+        img, ox, oy = self._draw_cursor(label, danger, since, alpha, moving, cx, cy)
+        self.cursor.show(img, round(ox), round(oy))
 
-    def _draw_cursor(self, label: str, danger: bool, since: float, alpha: float):
+    def _cursor_sprite(self, danger: bool, squish: float):
+        """The arrow with its glow, cached (squish quantized)."""
+        key = (danger, round(squish, 2), self.k)
+        cache = self.__dict__.setdefault("_sprites", {})
+        if key in cache:
+            return cache[key]
         k, S = self.k, 3
         u = lambda v: v * k * S  # noqa: E731
         col = HOT if danger else BLUE
-        f = _font(True, round(u(12)))
+        size = int(u(56))
+        hx = hy = int(u(14))  # hotspot inside the sprite
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).polygon([(hx + u(2), hy + u(2)), (hx + u(4), hy + u(30)), (hx + u(24), hy + u(20))], fill=col + (150,))
+        img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(u(6))))
+        d = ImageDraw.Draw(img)
+        sy = 1 - squish * 0.22  # squish: flatten a little, widen a little
+        sx = 1 + squish * 0.12
+        pts = [(0, 0), (0, 23.5), (6.3, 18), (10.4, 27), (14.2, 25.4), (10.2, 16.6), (17.8, 16.6)]
+        outer = [(hx + u(px * sx), hy + u(py * sy)) for px, py in pts]
+        d.polygon(outer, fill=(255, 255, 255, 255))
+        # inner gradient body: violet -> signal (or hot)
+        body = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        mask = Image.new("L", (size, size), 0)
+        inner = [(hx + u((px * 0.8 + 1.7) * sx), hy + u((py * 0.8 + 2.9) * sy)) for px, py in pts]
+        ImageDraw.Draw(mask).polygon(inner, fill=255)
+        top, bot = ((221, 15, 107), (255, 90, 150)) if danger else ((90, 43, 255), (20, 196, 255))
+        grad = Image.new("RGBA", (1, size))
+        for yy in range(size):
+            f = min(1.0, max(0.0, (yy - hy) / u(26)))
+            grad.putpixel((0, yy), tuple(int(top[i] + (bot[i] - top[i]) * f) for i in range(3)) + (255,))
+        body.paste(grad.resize((size, size)), (0, 0), mask)
+        img = Image.alpha_composite(img, body)
+        cache[key] = (img, hx, hy)
+        return cache[key]
+
+    def _draw_cursor(self, label: str, danger: bool, since: float, alpha: float, moving: bool, cx: float, cy: float):
+        k, S = self.k, 3
+        u = lambda v: v * k * S  # noqa: E731
+        col = HOT if danger else BLUE
+        squish = 0.0
+        if 0 <= since < 0.18:
+            squish = math.sin(since / 0.18 * math.pi)
+        sprite, shx, shy = self._cursor_sprite(danger, squish)
+        f_tag = _font(True, round(u(11)))
+        f_lab = _font(False, round(u(11.5)))
         scratch = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
-        vis = get_display(label, base_dir="R") if label and _HEB.search(label) else label
-        tw = scratch.textlength(vis, font=f) if vis else 0
-        R = u(34)  # ripple radius room around the hotspot
-        W = int(R * 2 + (tw + u(30) if vis else 0) + u(30))
-        H = int(R * 2 + u(20))
-        hx, hy = R, R  # hotspot
+        vis = get_display(label, base_dir="R") if label and _HEB.search(label) else (label or "")
+        tag = "Updraft"
+        tw = scratch.textlength(tag, font=f_tag)
+        lw = scratch.textlength(vis, font=f_lab) if vis else 0
+        pad = u(60)  # room for ripple and trail around the hotspot
+        W = int(pad * 2 + u(26) + tw + u(16) + (lw + u(22) if vis else 0) + u(10))
+        H = int(pad * 2 + u(20))
+        hx, hy = pad, pad
         img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
-        # click ripple
-        if 0 <= since < 0.6:
-            q = since / 0.6
-            r = u(8) + (R - u(8)) * q
-            d.ellipse((hx - r, hy - r, hx + r, hy + r), outline=col + (int(220 * (1 - q)),), width=int(u(2.2)))
-        # glow
-        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        ImageDraw.Draw(glow).ellipse((hx - u(4), hy - u(4), hx + u(20), hy + u(26)), fill=col + (120,))
-        img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(u(7))))
+        # fading trail while it travels
+        if moving and len(self.cur_trail) > 1:
+            n = len(self.cur_trail)
+            for i, (tx, ty, _) in enumerate(self.cur_trail[:-1]):
+                rx, ry = hx + (tx - cx) * S, hy + (ty - cy) * S
+                if abs(rx - hx) > pad or abs(ry - hy) > pad:
+                    continue
+                r = u(1.2 + 2.6 * (i + 1) / n)
+                d.ellipse((rx - r, ry - r, rx + r, ry + r), fill=col + (int(110 * (i + 1) / n),))
+        # double ripple on the click
+        for lag in (0.0, 0.12):
+            q = (since - lag) / 0.55
+            if 0 <= q < 1:
+                r = u(6) + u(30) * (1 - (1 - q) ** 2)
+                d.ellipse((hx - r, hy - r, hx + r, hy + r), outline=col + (int(200 * (1 - q)),), width=max(2, int(u(2 - q))))
+        img.paste(sprite, (int(hx - shx), int(hy - shy)), sprite)
         d = ImageDraw.Draw(img)
-        # arrow pointer (hotspot at its tip)
-        pts = [(0, 0), (0, 17.5), (4.6, 13.4), (7.6, 20.2), (10.4, 19), (7.5, 12.4), (13.2, 12.4)]
-        poly = [(hx + u(px * 1.35), hy + u(py * 1.35)) for px, py in pts]
-        d.polygon(poly, fill=(255, 255, 255, 255))
-        inner = [(hx + u(px * 1.05 + 1.5), hy + u(py * 1.05 + 2.6)) for px, py in pts]
-        d.polygon(inner, fill=col + (255,))
-        # label pill
+        # name tag + what it is about to do
+        x0, y0 = hx + u(22), hy + u(26)
+        th = u(22)
+        tag_w = tw + u(16)
+        d.rounded_rectangle((x0, y0, x0 + tag_w, y0 + th), radius=th / 2, fill=col + (255,))
+        d.text((x0 + u(8), y0 + u(4)), tag, font=f_tag, fill=(255, 255, 255, 255))
         if vis:
-            lx, ly = hx + u(22), hy + u(24)
-            d.rounded_rectangle((lx, ly, lx + tw + u(20), ly + u(24)), radius=u(12), fill=(16, 13, 44, 235),
-                                outline=col + (255,), width=int(u(1.2)))
-            d.text((lx + u(10), ly + u(4.5)), vis, font=f, fill=(244, 243, 255, 255))
+            lx = x0 + tag_w + u(6)
+            d.rounded_rectangle((lx, y0, lx + lw + u(20), y0 + th), radius=th / 2, fill=(16, 13, 44, 235),
+                                outline=(255, 255, 255, 40), width=max(1, int(u(1))))
+            d.text((lx + u(10), y0 + u(4)), vis, font=f_lab, fill=(236, 234, 255, 255))
         img = img.resize((max(1, W // S), max(1, H // S)), Image.LANCZOS)
         if alpha < 1:
-            a = img.getchannel("A").point(lambda v: int(v * alpha))
-            img.putalpha(a)
-        return img, hx / S, hy / S
+            img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha)))
+        return img, cx - hx / S, cy - hy / S
 
     def _menu_hit(self, cx: int, cy: int) -> str | None:
         for key, (x0, y0, x1, y1) in self.menu_rects:

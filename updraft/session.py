@@ -533,10 +533,10 @@ class Session:
                 if a.type == "annotate":
                     continue
                 if a.sx is not None:
-                    self.overlay("pulse", {"x": a.sx, "y": a.sy, "danger": a.irreversible,
-                                           "label": (a.label or a.describe())[:42]})
-                    if self.point_delay:
-                        time.sleep(self.point_delay)  # let the user see where it is about to act
+                    glide = self.overlay("pulse", {"x": a.sx, "y": a.sy, "danger": a.irreversible,
+                                                   "label": (a.label or a.describe())[:42]})
+                    if self.point_delay:  # let the user see where it is about to act
+                        time.sleep(self.point_delay + (glide if isinstance(glide, float) else 0.0))
                 self.desktop.apply(a)
                 done += 1
                 self.hub.event("ran", f"✓ {a.describe()}")
