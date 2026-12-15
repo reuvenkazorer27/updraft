@@ -14,7 +14,7 @@ It runs on your **Claude subscription**, so there's no API key and no per-token 
 ![English · Hebrew](https://img.shields.io/badge/English%20%C2%B7%20Hebrew-RTL%20ready-14C4FF?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-DD0F6B?style=flat-square)
 
-<img src="docs/orb-states.png" alt="The Updraft orb listening, working, answering and asking for approval, in English and Hebrew" width="100%">
+<img src="docs/orb-states.png" alt="The Updraft orb listening, working, answering and asking for approval" width="100%">
 
 [Requirements](#requirements) · [Install](#install) · [Using the orb](#using-the-orb) · [How it works](#how-it-works) · [Safety](#safety) · [Dependencies](#dependencies)
 
@@ -78,7 +78,7 @@ The orb appears in the bottom corner of your screen. Click it and start talking.
 | `Esc` `Esc`, or say *"stop"* | Stop everything right now |
 
 <div align="center">
-<img src="docs/menu.png" alt="The right-click menu in English and Hebrew" width="560">
+<img src="docs/menu.png" alt="The right-click menu" width="300">
 </div>
 
 From the menu you can switch between **English** and **Hebrew** with one tap, turn autopilot on or off, open the control room to type a task instead of saying it, or quit.

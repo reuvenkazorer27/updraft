@@ -426,7 +426,7 @@ class Orb:
                 # segmented control: עברית | English
                 seg_w, seg_h = u(96), u(28)
                 x_he = mx(u(46)) - (seg_w if rtl else 0)
-                for j, (code, name) in enumerate((("he", "עברית"), ("en", "English"))):
+                for j, (code, name) in enumerate((("he", "עברית" if rtl else "Hebrew"), ("en", "אנגלית" if rtl else "English"))):
                     jj = j if not rtl else j
                     sx = (u(46) + jj * (seg_w + u(6))) if not rtl else (W - u(46) - (jj + 1) * seg_w - jj * u(6))
                     on = self.hub.lang == code
