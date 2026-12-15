@@ -137,7 +137,7 @@ class Panel:
                         panel.hub.event("stop", "■ עצירה / STOP pressed")
                         panel.hub.set_status("■ נעצר - נדרש אישור חדש / STOPPED", working=False)
                     elif r == "/api/say":
-                        text = str(body.get("text", "")).strip()[:2000]
+                        text = str(body.get("text", "")).strip()[:6000]
                         if text:
                             panel.gate.resume()  # a new instruction from the user lifts an earlier STOP
                             if panel.hub.on_utterance:
@@ -166,7 +166,7 @@ class Panel:
                             panel.hub.heard = ""
                         panel.hub.bump()
                     elif r == "/api/heard":
-                        panel.hub.heard = str(body.get("text", ""))[:600]
+                        panel.hub.heard = str(body.get("text", ""))[-2000:]
                         panel.hub.bump()
                     elif r == "/api/level":
                         try:

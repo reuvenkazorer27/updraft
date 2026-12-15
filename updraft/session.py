@@ -66,7 +66,8 @@ class Session:
         self.desktop = desktop
         self.gate = gate
         self.executing = False
-        self.live_default_foreground = False  # live mode: keys go to the window in front unless told otherwise
+        self.live_default_foreground = False
+        self.point_delay = 0.0  # seconds the agent cursor glides before a click lands  # live mode: keys go to the window in front unless told otherwise
         self.hub = hub
         self.overlay = overlay or (lambda kind, payload: None)
         self.frames: dict[str, Frame] = {}
@@ -495,7 +496,10 @@ class Session:
                 if a.type == "annotate":
                     continue
                 if a.sx is not None:
-                    self.overlay("pulse", {"x": a.sx, "y": a.sy, "danger": a.irreversible})
+                    self.overlay("pulse", {"x": a.sx, "y": a.sy, "danger": a.irreversible,
+                                           "label": (a.label or a.describe())[:42]})
+                    if self.point_delay:
+                        time.sleep(self.point_delay)  # let the user see where it is about to act
                 self.desktop.apply(a)
                 done += 1
                 self.hub.event("ran", f"✓ {a.describe()}")

@@ -72,6 +72,7 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
     _eprint(f"[updraft] approval panel: {panel.url}")
 
     overlay = None
+    orb = None
     ui = None
     if companion and sys.platform == "win32":
         try:
@@ -98,7 +99,8 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
                                     anchor="hidden", profile="edge-ear", mic=True)
                 if not ear.start():
                     raise SystemExit("live mode needs Microsoft Edge (its speech recognition powers the mic)")
-                Orb(hub, gate, panel.url, work_area(), system_scale()).start()
+                orb = Orb(hub, gate, panel.url, work_area(), system_scale())
+                orb.start()
                 edge_ok = True
             elif not os.environ.get("UPDRAFT_TK_COMPANION"):
                 from .companion_window import EdgeCompanion
@@ -112,7 +114,18 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
                 overlay = lambda kind, payload: ui.post(kind, payload) if kind in ("pending", "idle") else None  # noqa: E731
         except Exception as e:  # Tk missing or no desktop session
             _eprint(f"[updraft] companion window unavailable: {e}")
+    if orb is not None and mode == "real":
+        tk_overlay = overlay
+
+        def overlay(kind, payload, _tk=tk_overlay, _orb=orb):  # noqa: F811
+            if kind == "pulse" and payload:  # the agent cursor shows where Updraft acts
+                _orb.point(payload["x"], payload["y"], payload.get("label", ""), payload.get("danger", False))
+                return
+            if _tk:
+                _tk(kind, payload)
     session = Session(desktop, gate, hub, overlay)
+    if orb is not None and mode == "real":
+        session.point_delay = orb.GLIDE_S + 0.05
 
     if mode == "real":
         def on_stop():

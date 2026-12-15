@@ -101,12 +101,12 @@ INK2 = (23, 18, 63)
 UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 31, 224), (221, 15, 107)
 
 TEXT = {
-    "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתעצרו לרגע", "thinking": "עובד",
+    "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתסיימו לדבר · לחיצה שולחת עכשיו", "thinking": "עובד",
            "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
            "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי",
            "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
            "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
-    "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you pause", "thinking": "Working",
+    "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you finish · click to send now", "thinking": "Working",
            "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
            "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot",
            "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
@@ -133,8 +133,8 @@ def _premul_bgra(img: Image.Image) -> bytes:
 class Layer:
     """One per-pixel-alpha top-level window."""
 
-    def __init__(self, cls: str, title: str) -> None:
-        ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+    def __init__(self, cls: str, title: str, click_through: bool = False) -> None:
+        ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | (0x20 if click_through else 0)
         self.hwnd = user32.CreateWindowExW(ex, cls, title, WS_POPUP, 0, 0, 1, 1, None, None,
                                            kernel32.GetModuleHandleW(None), None)
         if not os.environ.get("UPDRAFT_SHOW_IN_CAPTURE"):
@@ -195,6 +195,12 @@ class Orb:
         self._bubble_sig = None
         self._cache: dict = {}
         self._prefs = HOME / "orb.json"
+        # the agent cursor: where Updraft is about to act (set from the session thread)
+        self.cur_target: tuple | None = None   # (x, y, label, danger, t_set)
+        self.cur_pos: tuple[float, float] | None = None
+        self.cur_from: tuple[float, float] | None = None
+        self.cur_t0 = 0.0
+        self.cur_seen = 0.0
         self.menu_open = False
         self.menu_hover = None
         self.menu_rects: list = []
@@ -215,6 +221,7 @@ class Orb:
         self.orb = Layer("UpdraftOrb", "updraft · orb")
         self.bubble = Layer("UpdraftOrb", "updraft · bubble")
         self.menu = Layer("UpdraftOrb", "updraft · menu")
+        self.cursor = Layer("UpdraftOrb", "updraft · cursor", click_through=True)
         self.px = round(self.BOX * self.k)
         self.x, self.y = self._initial_pos()
         user32.SetTimer(self.orb.hwnd, 1, 33, None)
@@ -467,6 +474,82 @@ class Orb:
         x, y = max(l + 4, min(r - mw - 4, x)), max(t + 4, min(b - mh - 4, y))
         self.menu.show(out, x, y)
 
+    # ------------------------------------------------------------------ agent cursor
+    GLIDE_S = 0.32
+
+    def point(self, x: int, y: int, label: str = "", danger: bool = False) -> None:
+        """Thread-safe: glide the agent cursor to (x, y) and ripple there."""
+        self.cur_target = (float(x), float(y), label, danger, time.monotonic())
+
+    def _cursor_tick(self, now: float) -> None:
+        tgt = self.cur_target
+        if not tgt:
+            return
+        x, y, label, danger, t_set = tgt
+        if t_set != self.cur_seen:  # a new target: start gliding from where we are
+            self.cur_seen = t_set
+            self.cur_from = self.cur_pos or (x - 90 * self.k, y + 70 * self.k)
+            self.cur_t0 = now
+        p = min(1.0, (now - self.cur_t0) / self.GLIDE_S)
+        e = 1 - (1 - p) ** 3
+        fx, fy = self.cur_from or (x, y)
+        cx, cy = fx + (x - fx) * e, fy + (y - fy) * e
+        self.cur_pos = (cx, cy)
+        since = now - self.cur_t0 - self.GLIDE_S
+        if since > 2.2:  # fade out after a quiet moment
+            alpha = max(0.0, 1 - (since - 2.2) / 0.5)
+            if alpha <= 0:
+                self.cursor.hide()
+                self.cur_target = None
+                self.cur_pos = None
+                return
+        else:
+            alpha = 1.0
+        img, hx, hy = self._draw_cursor(label, danger, max(0.0, since), alpha)
+        self.cursor.show(img, round(cx - hx), round(cy - hy))
+
+    def _draw_cursor(self, label: str, danger: bool, since: float, alpha: float):
+        k, S = self.k, 3
+        u = lambda v: v * k * S  # noqa: E731
+        col = HOT if danger else BLUE
+        f = _font(True, round(u(12)))
+        scratch = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
+        vis = get_display(label, base_dir="R") if label and _HEB.search(label) else label
+        tw = scratch.textlength(vis, font=f) if vis else 0
+        R = u(34)  # ripple radius room around the hotspot
+        W = int(R * 2 + (tw + u(30) if vis else 0) + u(30))
+        H = int(R * 2 + u(20))
+        hx, hy = R, R  # hotspot
+        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        # click ripple
+        if 0 <= since < 0.6:
+            q = since / 0.6
+            r = u(8) + (R - u(8)) * q
+            d.ellipse((hx - r, hy - r, hx + r, hy + r), outline=col + (int(220 * (1 - q)),), width=int(u(2.2)))
+        # glow
+        glow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).ellipse((hx - u(4), hy - u(4), hx + u(20), hy + u(26)), fill=col + (120,))
+        img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(u(7))))
+        d = ImageDraw.Draw(img)
+        # arrow pointer (hotspot at its tip)
+        pts = [(0, 0), (0, 17.5), (4.6, 13.4), (7.6, 20.2), (10.4, 19), (7.5, 12.4), (13.2, 12.4)]
+        poly = [(hx + u(px * 1.35), hy + u(py * 1.35)) for px, py in pts]
+        d.polygon(poly, fill=(255, 255, 255, 255))
+        inner = [(hx + u(px * 1.05 + 1.5), hy + u(py * 1.05 + 2.6)) for px, py in pts]
+        d.polygon(inner, fill=col + (255,))
+        # label pill
+        if vis:
+            lx, ly = hx + u(22), hy + u(24)
+            d.rounded_rectangle((lx, ly, lx + tw + u(20), ly + u(24)), radius=u(12), fill=(16, 13, 44, 235),
+                                outline=col + (255,), width=int(u(1.2)))
+            d.text((lx + u(10), ly + u(4.5)), vis, font=f, fill=(244, 243, 255, 255))
+        img = img.resize((max(1, W // S), max(1, H // S)), Image.LANCZOS)
+        if alpha < 1:
+            a = img.getchannel("A").point(lambda v: int(v * alpha))
+            img.putalpha(a)
+        return img, hx / S, hy / S
+
     def _menu_hit(self, cx: int, cy: int) -> str | None:
         for key, (x0, y0, x1, y1) in self.menu_rects:
             if x0 <= cx <= x1 and y0 <= cy <= y1:
@@ -553,6 +636,7 @@ class Orb:
                 in_orb = self.x <= pt.x <= self.x + self.px and self.y <= pt.y <= self.y + self.px
                 if not in_menu and not in_orb:
                     self._close_menu()
+        self._cursor_tick(now)
         self.orb.show(self._draw_orb(now), self.x, self.y)
         self._update_bubble(now)
 
@@ -753,9 +837,13 @@ class Orb:
         scratch = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
         body = re.sub(r"\*\*(.+?)\*\*", r"\1", body or "")
         body = re.sub(r"^\s*[-*]\s+", "• ", body, flags=re.M)
-        blines = self._wrap(body, f_body, maxw, scratch)[:9] if body else []
-        if len(self._wrap(body, f_body, maxw, scratch)) > 9:
-            blines[-1] = blines[-1][: max(0, len(blines[-1]) - 1)] + "…"
+        allb = self._wrap(body, f_body, maxw, scratch) if body else []
+        if kind == "listening" and len(allb) > 6:  # long dictation: show the latest words
+            blines = ["…" + allb[-6]] + allb[-5:]
+        else:
+            blines = allb[:9]
+            if len(allb) > 9:
+                blines[-1] = blines[-1][: max(0, len(blines[-1]) - 1)] + "…"
         flines = self._wrap(foot, f_foot, maxw, scratch) if foot else []
         rows = []
         if title:

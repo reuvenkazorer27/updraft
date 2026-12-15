@@ -11,7 +11,9 @@ const base = location.pathname.replace(/ear\/?$/, '');
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const STOP_WORDS = /^(עצור|תעצור|די|עצרי|stop|stop it|cancel)[.!]?$/i;
 let S = null, v = -1, rec = null, on = false, heard = '', interim = '', timer = null, lang = 'he';
-let audio = null, levelTimer = 0;
+let audio = null, levelTimer = 0, lastVoice = 0;
+// Send only once you have really finished: ~2 s with no new words AND no voice on the mic.
+const PAUSE_MS = 2000;
 
 function post(path, body) {
   return fetch(base + 'api/' + path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body || {})}).catch(() => {});
@@ -40,7 +42,9 @@ async function startLevel() {
     levelTimer = setInterval(() => {
       audio.an.getByteTimeDomainData(audio.buf);
       let s = 0; for (const x of audio.buf) { const d = (x - 128) / 128; s += d * d; }
-      post('level', {v: Math.min(1, Math.sqrt(s / audio.buf.length) * 4)});
+      const lv = Math.min(1, Math.sqrt(s / audio.buf.length) * 4);
+      if (lv > 0.12) lastVoice = Date.now();
+      post('level', {v: lv});
     }, 70);
   } catch (e) { document.getElementById('st').textContent = 'mic: ' + e; }
 }
@@ -49,9 +53,13 @@ function stopLevel() {
   if (audio) { audio.stream.getTracks().forEach(t => t.stop()); audio.ctx.close(); audio = null; }
 }
 
+setInterval(() => {
+  if (on && (heard || interim) && Date.now() - lastVoice > PAUSE_MS) flush();
+}, 200);
+
 function start() {
   if (!SR) { post('heard', {text: 'speech recognition unavailable'}); return; }
-  on = true; heard = ''; interim = '';
+  on = true; heard = ''; interim = ''; lastVoice = Date.now();
   rec = new SR();
   rec.lang = lang === 'he' ? 'he-IL' : 'en-US';
   rec.continuous = true; rec.interimResults = true;
@@ -64,7 +72,7 @@ function start() {
     if (fin) heard = (heard + ' ' + fin).trim();
     interim = mid;
     show();
-    clearTimeout(timer); timer = setTimeout(flush, 1100);
+    lastVoice = Date.now();
   };
   rec.onerror = e => {
     document.getElementById('st').textContent = 'error: ' + e.error;
