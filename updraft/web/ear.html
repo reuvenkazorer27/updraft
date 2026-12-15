@@ -70,7 +70,7 @@ function start() {
   rec.lang = lang === 'he' ? 'he-IL' : 'en-US';
   rec.continuous = true; rec.interimResults = true;
   rec.onresult = e => {
-    let fin = '', mid = '';
+    let fin = '', mid = '';  // (reassigned below when the user barges in)
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const t = e.results[i][0].transcript;
       if (e.results[i].isFinal) fin += t; else mid += t;
@@ -80,6 +80,7 @@ function start() {
       // while it talks, the mic also hears the reply: ignore that, but a real voice interrupts it
       if (isEcho(fin + ' ' + mid)) return;
       if (speaking) { speechSynthesis.cancel(); post('speaking', {on: false}); }
+      fin = stripEcho(fin); mid = stripEcho(mid);  // drop the tail of our own reply glued before the user's words
     }
     if (fin) heard = (heard + ' ' + fin).trim();
     interim = mid;
@@ -114,6 +115,12 @@ function isEcho(t) {
   const hit = ws.filter(w => spokenWords.has(w)).length;
   return hit / ws.length >= 0.5;
 }
+function stripEcho(t) {
+  const parts = t.trim().split(/\s+/);
+  let i = 0;
+  while (i < parts.length && words(parts[i]).every(w => spokenWords.has(w))) i++;
+  return parts.slice(i).join(' ');
+}
 function cleanForSpeech(t) {
   return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
           .replace(/[`#_>]/g, '').replace(/\n+/g, '. ').slice(0, 600);
@@ -134,7 +141,7 @@ function speak(text) {
   u.onstart = () => { speaking = true; post('speaking', {on: true}); };
   const done = () => {
     speaking = false; post('speaking', {on: false});
-    echoUntil = Date.now() + 1500;  // the recognizer can deliver the tail of our own reply a moment later
+    echoUntil = Date.now() + 3000;  // the recognizer can deliver the tail of our own reply a moment later
     lastActivity = Date.now();
   };
   u.onend = done; u.onerror = done;
