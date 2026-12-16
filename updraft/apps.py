@@ -24,7 +24,7 @@ ALIASES = {
     "סייר קבצים": "file explorer", "קבצים": "file explorer", "הגדרות": "settings", "ההגדרות": "settings",
     "צייר": "paint", "פיינט": "paint", "יומן": "calendar", "היומן": "calendar", "לוח שנה": "calendar",
     "תמונות": "photos", "מצלמה": "camera", "שעון": "clock", "מפות": "maps", "חנות": "store",
-    "פאוור בי איי": "power bi", "פאוור בי": "power bi", "וי אס קוד": "visual studio code", "ויז'ואל סטודיו קוד": "visual studio code",
+    "פאוור בי איי": "power bi", "פאוור בי": "power bi", "וי אס קוד": "visual studio code", "vs code": "visual studio code", "ויז'ואל סטודיו קוד": "visual studio code",
     "קלוד": "claude", "צ'אט ג'יפיטי": "chatgpt", "צאט גיפיטי": "chatgpt", "פוטושופ": "photoshop",
     "אינסטינקט": "instinct", "גוגל": "chrome",
     "calculator": "calculator", "מחשבון": "calculator", "settings": "settings", "notepad": "notepad",
@@ -51,6 +51,7 @@ def _norm(s: str) -> str:
 
 def _alias(q: str) -> str:
     n = _norm(q)
+    n = re.sub(r"^(?:את )?[ובלהמשכ]{1,2}-", "", n)  # "ה-GitHub" from the lexicon
     n = re.sub(r"^(?:את |ה(?=[א-ת]{3,}))", "", n) if n not in ALIASES else n
     if n in ALIASES:
         return ALIASES[n]

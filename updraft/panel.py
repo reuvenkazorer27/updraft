@@ -170,7 +170,8 @@ class Panel:
                             panel.hub.heard = ""
                         panel.hub.bump()
                     elif r == "/api/heard":
-                        panel.hub.heard = str(body.get("text", ""))[-2000:]
+                        from .lexicon import normalize
+                        panel.hub.heard = normalize(str(body.get("text", "")))[-2000:]
                         panel.hub.bump()
                     elif r == "/api/level":
                         try:

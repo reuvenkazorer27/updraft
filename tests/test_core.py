@@ -528,3 +528,28 @@ def test_keyboard_actions_show_the_agent_cursor():
     g.autopilot = True
     s.act([{"type": "click", "x": 100, "y": 100}, {"type": "type", "text": "hello"}])
     assert len(pulses) == 2 and (pulses[1]["x"], pulses[1]["y"]) == (500, 300)  # the typing is shown too
+
+
+
+def test_lexicon_spells_english_terms_heard_in_hebrew():
+    from updraft.lexicon import normalize as N
+    assert N("תכתוב שאילתת אס קיו אל") == "תכתוב שאילתת SQL"
+    assert N("תעתיק את היו אר אל של הדף") == "תעתיק את ה-URL של הדף"
+    assert N("תחבר את האיי פי איי של אנתרופיק") == "תחבר את ה-API של Anthropic"
+    assert N("תיכנס לגיטהאב נקודה קום") == "תיכנס ל-github.com"
+    assert N("תכתוב סקריפט בפייתון") == "תכתוב סקריפט ב-Python"
+    assert N("תפתח את הוי אס קוד") == "תפתח את ה-VS Code"
+    assert N("תוריד את הקובץ אם פי פור") == "תוריד את הקובץ MP4"
+    assert N("open the U R L and go to github dot com") == "open the URL and go to github.com"
+    for everyday in ["אם תוכל תפתח את זה", "אל תשכח להתקשר לאמא", "די לי עם זה", "או שזה או שזה",
+                     "אני רוצה פי שניים יותר", "תפתח את גוגל", "לחץ אנטר", "תעבור לטאב הבא"]:
+        assert N(everyday) == everyday
+
+
+def test_lexicon_user_terms_file(tmp_path):
+    from updraft import lexicon
+    f = tmp_path / "terms.txt"
+    f.write_text("# my words\nסיילספורס = Salesforce\n", encoding="utf-8")
+    assert lexicon.load_user_terms(f) == 1
+    assert lexicon.normalize("תפתח את הסיילספורס") == "תפתח את ה-Salesforce"
+    lexicon.TERMS.pop("סיילספורס", None)
