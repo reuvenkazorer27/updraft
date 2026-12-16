@@ -52,13 +52,23 @@ CAPTIONS = {
            "list_elements": "Reading the window", "list_windows": "Checking open windows", "show_on_screen": "Pointing it out",
            "screen_info": "Checking the screen", "execute_actions": "Running", "user_input": "Listening", "_": "Thinking"},
 }
+BRAIN_KINDS = ("claude", "chatgpt", "gemini")
+# The older two-step tools (preview, then run). Other brains get only `act`, which does both in one
+# call: fewer round trips, and no second step that could wait on an approval nobody sees.
+TWO_STEP_TOOLS = ("preview_actions", "execute_actions")
+BRAIN_ALIASES = {"claude": "claude", "codex": "chatgpt", "chatgpt": "chatgpt", "openai": "chatgpt",
+                 "gemini": "gemini", "google": "gemini", "agy": "gemini", "antigravity": "gemini"}
 MESSAGES = {
-    "he": {"no_claude": "לא מצאתי את Claude Code (הפקודה claude). התקינו אותו והתחברו, ואז נסו שוב.",
-           "closed": "החיבור ל-Claude Code נסגר. הפעילו מחדש את updraft live.",
-           "died": "Claude Code הפסיק לרוץ. אם זו הפעם הראשונה, הריצו claude פעם אחת והתחברו."},
-    "en": {"no_claude": "Claude Code (the claude command) was not found. Install it, sign in, and try again.",
-           "closed": "The connection to Claude Code closed. Restart updraft live.",
-           "died": "Claude Code stopped. If this is the first run, run claude once and sign in."},
+    "he": {"no_cli": "לא מצאתי את {name} (הפקודה {cmd}). התקינו אותו והתחברו, ואז נסו שוב.",
+           "closed": "החיבור ל-{name} נסגר. הפעילו מחדש את updraft live.",
+           "died": "{name} הפסיק לרוץ. אם זו הפעם הראשונה, הריצו {login} והתחברו.",
+           "login": "{name} לא מחובר. הריצו {login} פעם אחת והתחברו עם המנוי שלכם.",
+           "switched": "עברתי ל-{name}."},
+    "en": {"no_cli": "{name} (the {cmd} command) was not found. Install it, sign in, and try again.",
+           "closed": "The connection to {name} closed. Restart updraft live.",
+           "died": "{name} stopped. If this is the first run, run {login} once and sign in.",
+           "login": "{name} is not signed in. Run {login} once and sign in with your subscription.",
+           "switched": "Switched to {name}."},
 }
 
 
@@ -70,69 +80,34 @@ def _caption_for(tool: str, inp: dict, lang: str = "he") -> str:
     return c.get(name, c["_"])
 
 
-class Brain:
+class BaseBrain:
+    """What every brain shares: turning what you said into a turn, live captions,
+    timing, and the answer cards. Subclasses only talk to their own CLI."""
+    KIND, NAME, CMD, LOGIN = "claude", "Claude Code", "claude", "claude"
+
     def __init__(self, hub: Hub, mcp_url: str, model: str | None = None) -> None:
         self.hub = hub
         self.mcp_url = mcp_url
         self.model = model
         self.proc: subprocess.Popen | None = None
-        self._wlock = threading.Lock()
-        self.session_id = str(uuid.uuid4())
-        self.local_notes: list[str] = []
-        self.memory_block = ""  # remembered standing rules, loaded by the caller   # things done on the instant path since Claude's last turn
+        self.local_notes: list[str] = []  # things done on the instant path since the brain's last turn
+        self.memory_block = ""            # remembered standing rules, loaded by the caller
         self._t_send = 0.0
         self._t_first = 0.0
 
     def _msg(self, key: str) -> str:
-        return MESSAGES.get(self.hub.lang, MESSAGES["en"])[key]
+        return MESSAGES.get(self.hub.lang, MESSAGES["en"])[key].format(name=self.NAME, cmd=self.CMD, login=self.LOGIN)
 
-    def start(self) -> bool:
-        exe = find_claude()
-        if not exe:
-            self.hub.set_brain("error")
-            self.hub.say(self._msg("no_claude"), kind="error")
-            return False
-        cfg = {"mcpServers": {"updraft": {"type": "http", "url": self.mcp_url}}}
-        fd, cfg_path = tempfile.mkstemp(prefix="updraft-live-", suffix=".json")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(cfg, f)
-        workdir = HOME / "live"
-        workdir.mkdir(parents=True, exist_ok=True)
-        cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--mcp-config", cfg_path, "--strict-mcp-config",
-               "--allowedTools", "mcp__updraft",
-               "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent",
-               "--append-system-prompt", LIVE_PROMPT + self.memory_block, "--session-id", self.session_id]
-        if self.model:
-            cmd += ["--model", self.model]
-        env = dict(os.environ)
-        env.pop("CLAUDECODE", None)  # we may be launched from inside a Claude Code session
-        self.hub.set_brain("starting")
-        self.proc = subprocess.Popen(
-            cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        threading.Thread(target=self._read, daemon=True, name="updraft-brain-out").start()
-        threading.Thread(target=self._drain_err, daemon=True, name="updraft-brain-err").start()
-        self.hub.on_utterance = self.send
-        self.hub.on_interrupt = self.interrupt
-        self.hub.set_brain("ready")
-        return True
+    def prompt(self) -> str:
+        return LIVE_PROMPT + self.memory_block
 
-    # --- input ---------------------------------------------------------------
-    def _write(self, obj: dict) -> bool:
-        p = self.proc
-        if not p or p.poll() is not None or not p.stdin:
-            return False
-        line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
-        with self._wlock:
-            try:
-                p.stdin.write(line)
-                p.stdin.flush()
-                return True
-            except OSError:
-                return False
+    def fail(self, key: str) -> bool:
+        self.hub.set_brain("error")
+        self.hub.set_caption("")
+        self.hub.say(self._msg(key), kind="error")
+        return False
 
+    # --- one utterance -> one turn -------------------------------------------
     def send(self, text: str, echo: bool = True) -> None:
         if echo:
             self.hub.says.append({"t": time.time(), "kind": "you", "text": text[:2000]})
@@ -146,20 +121,140 @@ class Brain:
             self.local_notes.clear()
         wrapped = f"{text}\n\n[interface language: {lang}; reply in the language the user spoke]{notes}"
         self._t_send, self._t_first = time.monotonic(), 0.0
-        ok = self._write({"type": "user", "session_id": self.session_id,
-                          "message": {"role": "user", "content": [{"type": "text", "text": wrapped}]},
-                          "parent_tool_use_id": None})
-        if not ok:
-            self.hub.set_brain("error")
-            self.hub.say(self._msg("closed"), kind="error")
+        if not self._send_turn(wrapped):
+            self.fail("closed")
+
+    def _send_turn(self, text: str) -> bool:
+        raise NotImplementedError
+
+    # --- shared event handling -----------------------------------------------
+    def tool_started(self, name: str, inp: dict | None = None) -> None:
+        if self._t_send and not self._t_first:
+            self._t_first = time.monotonic()
+        self.hub.set_caption(_caption_for(name, inp or {}, self.hub.lang))
+
+    def turn_done(self, error: str | None = None, **extra) -> None:
+        if self._t_send:
+            now = time.monotonic()
+            first = f"{(self._t_first - self._t_send) * 1000:.0f} ms" if self._t_first else "-"
+            self.hub.event("timing", f"turn {(now - self._t_send) * 1000:.0f} ms, first tool {first}",
+                           turn_ms=round((now - self._t_send) * 1000),
+                           first_tool_ms=round((self._t_first - self._t_send) * 1000) if self._t_first else None,
+                           brain=self.KIND, **extra)
+            self._t_send = 0.0
+        self.hub.set_caption("")
+        self.hub.set_brain("ready")
+        if error:
+            self.hub.say(str(error)[:500], kind="error")
+
+    def alive(self) -> bool:
+        return bool(self.proc and self.proc.poll() is None)
+
+    def _drain_err(self, proc: subprocess.Popen, name: str) -> None:
+        log = HOME / "live" / f"{name}-stderr.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("ab") as f:
+                for raw in proc.stderr:  # type: ignore[union-attr]
+                    f.write(raw)
+                    f.flush()
+        except OSError:
+            for _ in proc.stderr:  # type: ignore[union-attr]
+                pass
+
+    def start(self) -> bool:
+        raise NotImplementedError
+
+    def interrupt(self) -> None:
+        self.hub.set_caption("")
+        self.hub.set_brain("ready")
+
+    def close(self) -> None:
+        self._closed = True
+        _kill(self.proc)
+
+    _closed = False
+
+
+def _kill(p: subprocess.Popen | None) -> None:
+    """Stop a CLI and everything it started (npm shims spawn a child process)."""
+    if not p or p.poll() is not None:
+        return
+    try:
+        if p.stdin:
+            p.stdin.close()
+    except Exception:
+        pass
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        try:
+            p.terminate()
+        except Exception:
+            pass
+
+
+class ClaudeBrain(BaseBrain):
+    """One long-running headless Claude Code session (stream-json in and out)."""
+
+    def __init__(self, hub: Hub, mcp_url: str, model: str | None = None) -> None:
+        super().__init__(hub, mcp_url, model)
+        self._wlock = threading.Lock()
+        self.session_id = str(uuid.uuid4())
+
+    def start(self) -> bool:
+        exe = find_claude()
+        if not exe:
+            return self.fail("no_cli")
+        cfg = {"mcpServers": {"updraft": {"type": "http", "url": self.mcp_url}}}
+        fd, cfg_path = tempfile.mkstemp(prefix="updraft-live-", suffix=".json")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        workdir = HOME / "live"
+        workdir.mkdir(parents=True, exist_ok=True)
+        cmd = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--mcp-config", cfg_path, "--strict-mcp-config",
+               "--allowedTools", "mcp__updraft",
+               "--disallowedTools", "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent",
+               "--append-system-prompt", self.prompt(), "--session-id", self.session_id]
+        if self.model:
+            cmd += ["--model", self.model]
+        env = dict(os.environ)
+        env.pop("CLAUDECODE", None)  # we may be launched from inside a Claude Code session
+        self.hub.set_brain("starting")
+        self.proc = subprocess.Popen(
+            cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        threading.Thread(target=self._read, daemon=True, name="updraft-brain-out").start()
+        threading.Thread(target=self._drain_err, args=(self.proc, "claude"), daemon=True, name="updraft-brain-err").start()
+        self.hub.set_brain("ready")
+        return True
+
+    def _write(self, obj: dict) -> bool:
+        p = self.proc
+        if not p or p.poll() is not None or not p.stdin:
+            return False
+        line = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._wlock:
+            try:
+                p.stdin.write(line)
+                p.stdin.flush()
+                return True
+            except OSError:
+                return False
+
+    def _send_turn(self, text: str) -> bool:
+        return self._write({"type": "user", "session_id": self.session_id,
+                            "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+                            "parent_tool_use_id": None})
 
     def interrupt(self) -> None:
         self._write({"type": "control_request", "request_id": uuid.uuid4().hex,
                      "request": {"subtype": "interrupt"}})
-        self.hub.set_caption("")
-        self.hub.set_brain("ready")
+        super().interrupt()
 
-    # --- output --------------------------------------------------------------
     def _read(self) -> None:
         assert self.proc and self.proc.stdout
         for raw in self.proc.stdout:
@@ -171,9 +266,8 @@ class Brain:
                 self._handle(msg)
             except Exception:
                 pass
-        self.hub.set_brain("error")
-        self.hub.set_caption("")
-        self.hub.say(self._msg("died"), kind="error")
+        if not self._closed:  # not when we closed it to switch brains
+            self.fail("died")
 
     def _handle(self, msg: dict) -> None:
         t = msg.get("type")
@@ -183,47 +277,78 @@ class Brain:
                 if c.get("type") == "text" and c.get("text", "").strip():
                     texts.append(c["text"].strip())
                 elif c.get("type") == "tool_use":
-                    if self._t_send and not self._t_first:
-                        self._t_first = time.monotonic()
-                    self.hub.set_caption(_caption_for(c.get("name", ""), c.get("input") or {}, self.hub.lang))
+                    self.tool_started(c.get("name", ""), c.get("input") or {})
             if texts:
                 self.hub.say("\n".join(texts))
         elif t == "result":
-            if self._t_send:
-                now = time.monotonic()
-                first = f"{(self._t_first - self._t_send) * 1000:.0f} ms" if self._t_first else "-"
-                self.hub.event("timing", f"turn {(now - self._t_send) * 1000:.0f} ms, first tool {first}",
-                               turn_ms=round((now - self._t_send) * 1000),
-                               first_tool_ms=round((self._t_first - self._t_send) * 1000) if self._t_first else None,
-                               api_ms=msg.get("duration_api_ms"), turns=msg.get("num_turns"))
-                self._t_send = 0.0
-            self.hub.set_caption("")
-            self.hub.set_brain("ready")
-            if msg.get("is_error") and msg.get("result"):
-                self.hub.say(str(msg["result"])[:500], kind="error")
+            err = str(msg["result"]) if msg.get("is_error") and msg.get("result") else None
+            self.turn_done(err, api_ms=msg.get("duration_api_ms"), turns=msg.get("num_turns"))
         elif t == "system" and msg.get("subtype") == "init":
             self.hub.set_brain("ready")
 
-    def _drain_err(self) -> None:
-        assert self.proc and self.proc.stderr
-        log = HOME / "live" / "claude-stderr.log"
-        try:
-            with log.open("ab") as f:
-                for raw in self.proc.stderr:
-                    f.write(raw)
-                    f.flush()
-        except OSError:
-            for _ in self.proc.stderr:
-                pass
+
+Brain = ClaudeBrain  # the name older code and tests use
+
+
+def saved_brain() -> str:
+    """The brain picked last time in the orb's menu (orb.json), else Claude."""
+    try:
+        kind = json.loads((HOME / "orb.json").read_text(encoding="utf-8")).get("brain")
+    except Exception:
+        kind = None
+    return kind if kind in BRAIN_KINDS else "claude"
+
+
+def make_brain(kind: str, hub: Hub, mcp_url: str, model: str | None = None) -> BaseBrain:
+    kind = BRAIN_ALIASES.get((kind or "claude").lower(), "claude")
+    if kind == "chatgpt":
+        from .brain_codex import CodexBrain
+        return CodexBrain(hub, mcp_url, model)
+    if kind == "gemini":
+        from .brain_agy import AgyBrain
+        return AgyBrain(hub, mcp_url, model)
+    return ClaudeBrain(hub, mcp_url, model)
+
+
+class BrainHost:
+    """The brain behind the orb. Lets the user switch Claude / ChatGPT / Gemini
+    from the menu without restarting Updraft; standing rules and notes carry over."""
+
+    def __init__(self, hub: Hub, mcp_url: str, kind: str, model: str | None = None, memory_block: str = "") -> None:
+        self.hub, self.mcp_url, self.model, self.memory_block = hub, mcp_url, model, memory_block
+        self.local_notes: list[str] = []
+        self.brain: BaseBrain | None = None
+        self.kind = BRAIN_ALIASES.get((kind or "claude").lower(), "claude")
+
+    def start(self, kind: str | None = None, announce: bool = False) -> bool:
+        if kind:
+            self.kind = BRAIN_ALIASES.get(kind.lower(), "claude")
+        if self.brain:
+            self.brain.close()
+        b = make_brain(self.kind, self.hub, self.mcp_url, self.model if kind is None else None)
+        b.memory_block = self.memory_block
+        b.local_notes = self.local_notes
+        self.brain = b
+        self.hub.brain_kind = self.kind
+        if self.hub.on_utterance is None:  # live mode may wrap this with its instant commands
+            self.hub.on_utterance = self.send
+        self.hub.on_interrupt = self.interrupt
+        ok = b.start()
+        if ok and announce:
+            self.hub.say(b._msg("switched"), kind="answer")
+        return ok
+
+    def send(self, text: str, echo: bool = True) -> None:
+        if self.brain:
+            self.brain.send(text, echo)
+
+    def interrupt(self) -> None:
+        if self.brain:
+            self.brain.interrupt()
+
+    def alive(self) -> bool:
+        return bool(self.brain and self.brain.alive())
 
     def close(self) -> None:
-        p = self.proc
-        if p and p.poll() is None:
-            try:
-                p.stdin.close()  # type: ignore[union-attr]
-            except Exception:
-                pass
-            try:
-                p.terminate()
-            except Exception:
-                pass
+        if self.brain:
+            self.brain.close()

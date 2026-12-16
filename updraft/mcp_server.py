@@ -156,7 +156,7 @@ def build(session: Session) -> MCPServer:
 
 def serve_http(session: Session, port: int = 0) -> str:
     """Serve the tools over streamable HTTP on loopback, behind a random path
-    token, in a background thread. Returns the URL for Claude Code."""
+    token, in a background thread. Returns the URL for the brain's CLI."""
     import secrets
     import socket
 
@@ -168,6 +168,9 @@ def serve_http(session: Session, port: int = 0) -> str:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", port))
     port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on", access_log=False))
+    # Long keep-alive: some clients (Antigravity's Go HTTP client) reuse an idle connection for the
+    # next tool call and fail if the server dropped it after uvicorn's default 5 s. Loopback only.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", lifespan="on", access_log=False,
+                                           timeout_keep_alive=900))
     threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True, name="updraft-mcp-http").start()
     return f"http://127.0.0.1:{port}{path}"

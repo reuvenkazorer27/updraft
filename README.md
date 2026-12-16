@@ -2,14 +2,14 @@
 
 # Updraft
 
-**Talk to your Windows PC. Claude does the clicking.**
+**Talk to your Windows PC. Claude, ChatGPT or Gemini does the clicking.**
 
 A small floating orb for Windows. Click it, say what you want in **English or Hebrew**,
-and Claude Code opens apps, clicks, types and scrolls for you.<br>
-It runs on your **Claude subscription**, so there's no API key and no per-token bill.
+and the assistant you choose opens apps, clicks, types and scrolls for you.<br>
+It runs on your own **Claude, ChatGPT or Google AI subscription**, so there's no API key and no per-token bill.
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-5A2BFF?style=flat-square)
-![Claude Code](https://img.shields.io/badge/Claude%20Code-your%20subscription-14C4FF?style=flat-square)
+![Claude · ChatGPT · Gemini](https://img.shields.io/badge/Claude%20%C2%B7%20ChatGPT%20%C2%B7%20Gemini-your%20subscription-14C4FF?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-5A2BFF?style=flat-square)
 ![English · Hebrew](https://img.shields.io/badge/English%20%C2%B7%20Hebrew-RTL%20ready-14C4FF?style=flat-square)
 ![License: MIT](https://img.shields.io/badge/License-MIT-DD0F6B?style=flat-square)
@@ -24,7 +24,7 @@ It runs on your **Claude subscription**, so there's no API key and no per-token 
 
 ## What it is
 
-Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-code) use your Windows desktop.
+Updraft is a voice front end that lets a coding agent you already pay for use your Windows desktop: [Claude Code](https://claude.com/claude-code), OpenAI's [Codex CLI](https://github.com/openai/codex) (ChatGPT) or Google's [Antigravity CLI](https://antigravity.google/docs) (Gemini).
 
 - 🎙️ **Just talk.** Click the orb or press `Ctrl+Space` and speak. When you pause, the request is sent. You don't need to type anything.
 - ⚡ **It acts quickly.** Ordinary steps run right away, and a short caption beside the orb shows what it's doing.
@@ -32,7 +32,7 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 - 🌐 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
 - 🖱️ **You see where it acts.** Its own cursor travels on a soft arc to each spot before it clicks, with an Updraft name tag and the step it's about to do, then squishes and ripples on the click (pink for steps that need your OK). It's click-through and never appears in screenshots.
 - 🗣️ **Say as much as you want.** It keeps listening until you've really finished talking (about 2 seconds of silence), or click the orb to send right away. After 30 seconds with nothing said, it stops listening by itself.
-- 🔊 **It talks back.** Answers are read aloud in the language you spoke. Just start talking to interrupt it: it tells its own voice apart from yours, so it never cuts itself off. You can also click the orb, or turn spoken replies off from the menu.
+- 🔊 **It talks back.** Answers are read aloud in the language you spoke, in a male or female natural voice (pick it in the menu). Just start talking to interrupt it: it tells its own voice apart from yours, so it never cuts itself off. You can also click the orb, or turn spoken replies off from the menu.
 - 🧠 **It remembers what you ask it to.** Say *"from now on..."* or *"remember that..."* and the rule is kept across restarts in `~/.updraft/memory.md`, a plain file you can read and edit. It saves only your own words, and shows every save on the orb.
 - 🫧 **It stays small.** It's one 52 px orb that you can drag anywhere. It has no window and no dashboard, and it stays out of screenshots.
 
@@ -43,7 +43,7 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 | You need | Why |
 |---|---|
 | **Windows 10 or 11** | Updraft drives the real Windows desktop: input, windows, UI Automation and the Start-menu app list. It isn't built for macOS or Linux. |
-| **A Claude subscription** (Pro or Max) with **[Claude Code](https://claude.com/claude-code)** installed and signed in | Updraft starts the `claude` CLI you already use, so the work runs on your plan. Check it with `claude --version`. |
+| **One brain, signed in with your plan** (see [Choose the brain](#choose-the-brain)) | **Claude** (Pro or Max) with [Claude Code](https://claude.com/claude-code), **ChatGPT** (Plus, Pro, Business) with the [Codex CLI](https://github.com/openai/codex), or **Google AI** (free, Pro or Ultra) with the [Antigravity CLI](https://antigravity.google/docs). Updraft starts that CLI, so the work runs on your plan. `updraft doctor` shows which ones it finds. |
 | **Microsoft Edge** | Edge's built-in speech recognition powers the microphone, in Hebrew (`he-IL`) and English (`en-US`). Edge comes with Windows. |
 | **Python 3.10+** | [python.org](https://www.python.org/downloads/windows/). Tick *"Add python.exe to PATH"* during setup. |
 | **A microphone** | Any headset or built-in mic. |
@@ -101,6 +101,24 @@ From the menu you can switch between **English** and **Hebrew** with one tap, tu
 
 In a shared room the open mic also hears other people. Turn on **Hold to talk** in the orb's menu: Updraft then listens only while you hold Ctrl+Space, and sends what you said the moment you let go, pauses included. Nobody else, and not Updraft's own voice, gets in while the keys are up. The setting is remembered.
 
+### Choose the brain
+
+Updraft works the same with three assistants. Pick one in the orb's menu (the ✦ row: **Claude · ChatGPT · Gemini**). The switch takes a second, keeps your remembered rules, and is remembered next time. Or choose at start with `updraft live --brain claude|chatgpt|gemini`.
+
+| Brain | Install once | Sign in once (you do this, in your browser) |
+|---|---|---|
+| **Claude** (default) | [Claude Code](https://claude.com/claude-code) | `claude`, then log in |
+| **ChatGPT** | `npm install -g @openai/codex` | `codex login`, *Sign in with ChatGPT* |
+| **Gemini** | `irm https://antigravity.google/cli/install.ps1 \| iex` (PowerShell) | `agy login`, *Sign in with Google* |
+
+Every brain gets the same Updraft tools, instructions and safety gate, and nothing else:
+
+- **ChatGPT** runs `codex exec` per request and resumes the same thread, so follow-ups keep their context. Its shell, browser and computer-use tools are switched off, the sandbox is read-only, and your own `~/.codex/config.toml` is not loaded, so the Codex app's plugins and settings stay out of it.
+- **Gemini** runs one `agy` session. Permission rules for that session only (never saved) allow Updraft's tools and deny shell commands, file writes and web or browser actions. It runs at low reasoning effort for quicker turns; pass `--model` to choose another model.
+- Google moved personal and AI Pro / Ultra accounts from Gemini CLI to Antigravity CLI in June 2026, so Updraft uses `agy`.
+
+Measured on the same machine with the same tasks (open an app, type, follow-up question): Claude about 8 s per request, ChatGPT 8 to 10 s, Gemini 5 to 14 s. Each brain uses your plan's own limits.
+
 ### Technical terms and app names
 
 Speech recognition in one language often writes words from the other one phonetically. Updraft puts them back before anything acts on them:
@@ -125,7 +143,7 @@ Add your own words in `~/.updraft/terms.txt`, one per line, `heard = meant`. Cha
                   Updraft orb ──▶ instant commands (scroll, back, new tab, open app…) run locally in ~0.3 s
                         │
                         ▼
-      claude -p  (your subscription, one long-lived session)
+      claude -p  ·  codex exec  ·  agy   (the brain you chose, on your subscription)
                         │  MCP over local HTTP (127.0.0.1, secret token)
                         ▼
       Updraft tools: open_app · open_url · capture_screen · list_elements · act …
@@ -135,7 +153,7 @@ Add your own words in `~/.updraft/terms.txt`, one per line, `heard = meant`. Cha
 ```
 
 - **Opening things is direct.** `open_app` finds installed apps by everyday name, in English or Hebrew ("Outlook", "WhatsApp", "Calculator", "Word") from the Start menu's own app list, then launches the app or brings it to the front if it's already open. `open_url` opens websites in your default browser. Neither goes through the Win key or the Start menu, which is a common reason other agents get stuck.
-- **Common commands are instant.** Scroll, back, new tab, copy, zoom, "open X" and "again" are recognized locally and run in a fraction of a second, through the same safety gate. Everything else goes to Claude.
+- **Common commands are instant.** Scroll, back, new tab, copy, zoom, "open X" and "again" are recognized locally and run in a fraction of a second, through the same safety gate. Everything else goes to the brain you chose.
 - **Coordinates are accurate on any display.** Clicks map from the screenshot Claude sees back to real pixels, including at 150% scaling and on 4K.
 - **One conversation.** The Claude session stays open while the orb runs, so follow-ups like *"now reply to the second one"* keep their context.
 
@@ -156,14 +174,14 @@ Installed automatically by `pip install .`:
 
 | Package | Used for |
 |---|---|
-| [`mcp`](https://pypi.org/project/mcp/) ≥ 2.0 | The Model Context Protocol server that gives Claude Code Updraft's tools |
+| [`mcp`](https://pypi.org/project/mcp/) ≥ 2.0 | The Model Context Protocol server that gives the brain (Claude Code, Codex or Antigravity) Updraft's tools |
 | [`uvicorn`](https://pypi.org/project/uvicorn/) | Serves the MCP tools to the live Claude session over local HTTP |
 | [`mss`](https://pypi.org/project/mss/) | Fast screenshots on every monitor |
 | [`Pillow`](https://pypi.org/project/pillow/) | Image processing and drawing the orb, bubbles and menu |
 | [`python-bidi`](https://pypi.org/project/python-bidi/) | Correct right-to-left rendering of Hebrew text |
 | [`uiautomation`](https://pypi.org/project/uiautomation/) | Windows UI Automation: real names of buttons, fields and menus |
 
-Everything else comes from the Python standard library and from Windows itself (`ctypes` calls into `user32`, `gdi32` and `kernel32` for input, windows and the layered orb). Outside Python, Updraft uses the **`claude`** CLI (Claude Code) and **Microsoft Edge**. For development, add [`pytest`](https://pypi.org/project/pytest/) with `pip install -e ".[dev]"`.
+Everything else comes from the Python standard library and from Windows itself (`ctypes` calls into `user32`, `gdi32` and `kernel32` for input, windows and the layered orb). Outside Python, Updraft uses one brain CLI (**`claude`**, **`codex`** or **`agy`**) and **Microsoft Edge**. For development, add [`pytest`](https://pypi.org/project/pytest/) with `pip install -e ".[dev]"`.
 
 ## Other ways to use it
 
@@ -200,6 +218,7 @@ Everything else comes from the Python standard library and from Windows itself (
 
 - **The orb doesn't hear me:** check that Edge has microphone permission and that the right mic is the Windows default. Switch the language from the right-click menu if it's listening for the other one.
 - **"claude not found":** install Claude Code and sign in, then run `updraft doctor`.
+- **"not signed in" for ChatGPT or Gemini:** run `codex login` or `agy login` once in a terminal and sign in with your account, then pick the brain again from the menu.
 - **It paused by itself:** you touched the keyboard or mouse while it was acting. That's deliberate. Just ask again.
 - **An app won't open by name:** say the name the Start menu shows for it, or ask *"what apps do I have with X"*.
 
@@ -222,4 +241,4 @@ There are 71 tests covering the approval gate, autopilot, safety rules, app reso
 
 [MIT](LICENSE). The bundled fonts (Rubik, Heebo, Noto Sans Hebrew) are under the SIL Open Font License, and their license files are included next to them.
 
-Updraft is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Anthropic, Microsoft or OpenAI. "Claude" and "Claude Code" are trademarks of Anthropic. The floating-orb idea was inspired by [coucou](https://github.com/louis-cfm/coucou), and the instant-command idea by [freefall](https://github.com/walidboulanouar/freefall); no code was copied.
+Updraft is an independent open-source project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or Microsoft. "Claude" and "Claude Code" are trademarks of Anthropic; "ChatGPT" and "Codex" of OpenAI; "Gemini" and "Antigravity" of Google. The floating-orb idea was inspired by [coucou](https://github.com/louis-cfm/coucou), and the instant-command idea by [freefall](https://github.com/walidboulanouar/freefall); no code was copied.

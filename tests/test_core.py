@@ -574,3 +574,20 @@ def test_hold_to_talk_keys():
 def test_hold_to_talk_is_off_by_default():
     _d, _g, h, _s = make()
     assert h.hold_to_talk is False
+
+
+def test_wait_after_autopilot_pause_shows_the_card():
+    """Autopilot hid the card at preview time; the user then touched the mouse (pause).
+    The run now really waits, so the card must be on screen, not an empty wait."""
+    d, g, h, s = make()
+    g.autopilot = True
+    s.capture()
+    s.preview([{"type": "click", "x": 100, "y": 70}])
+    assert h.pending is None  # autopilot: nothing to approve yet
+    g.stop()  # the user took over
+    key = s.prepared.key
+    import threading
+    t = threading.Thread(target=lambda: s.execute(key, wait_seconds=1.5)); t.start()
+    time.sleep(0.4)
+    assert h.pending is not None and h.pending.key == key
+    t.join()

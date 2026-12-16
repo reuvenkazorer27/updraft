@@ -340,7 +340,7 @@ class WindowsDesktop:
 
     def focus_point(self) -> tuple[int, int] | None:
         """Where keyboard input lands, for the agent cursor: the text caret when the app
-        reports one, else the upper middle of the window in front."""
+        reports one, else the focused element (UI Automation), else the upper middle of the window."""
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             return None
@@ -360,6 +360,22 @@ class WindowsDesktop:
         l, t, r, b = _rect(hwnd)
         if r - l < 40 or b - t < 40:
             return None
+        # Modern apps (Calculator, browsers, WhatsApp) have no Win32 caret: ask UI Automation
+        # for the focused element inside this window and point at it.
+        try:
+            import uiautomation as auto
+
+            with auto.UIAutomationInitializerInThread(debug=False):
+                c = auto.GetFocusedControl()
+                rc = c.BoundingRectangle if c else None
+                if rc and rc.right > rc.left and rc.bottom > rc.top:
+                    fl, ft, fr, fb = rc.left, rc.top, rc.right, rc.bottom
+                    if l <= fl < r and t <= ft < b and (fr - fl) < (r - l) * 0.95:  # a real field, not the whole window
+                        if fb - ft <= 60:  # a one-line field: at its left part, where the text goes
+                            return min(fl + 24, (fl + fr) // 2), (ft + fb) // 2
+                        return (fl + fr) // 2, (ft + fb) // 2
+        except Exception:
+            pass
         return (l + r) // 2, t + min(160, (b - t) // 3)
 
     def foreground(self) -> WindowInfo | None:
