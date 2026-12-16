@@ -119,13 +119,12 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
 
         def overlay(kind, payload, _tk=tk_overlay, _orb=orb):  # noqa: F811
             if kind == "pulse" and payload:  # the agent cursor shows where Updraft acts
-                _orb.point(payload["x"], payload["y"], payload.get("label", ""), payload.get("danger", False))
-                return
+                return _orb.point(payload["x"], payload["y"], payload.get("label", ""), payload.get("danger", False))
             if _tk:
                 _tk(kind, payload)
     session = Session(desktop, gate, hub, overlay)
     if orb is not None and mode == "real":
-        session.point_delay = orb.GLIDE_S + 0.05
+        session.point_delay = 0.05  # plus however long the cursor's glide takes
 
     if mode == "real":
         def on_stop():
