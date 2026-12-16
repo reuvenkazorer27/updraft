@@ -220,6 +220,7 @@ user32.GetClipboardData.restype = ctypes.c_void_p
 user32.SetClipboardData.restype = ctypes.c_void_p
 user32.SetClipboardData.argtypes = (wintypes.UINT, ctypes.c_void_p)
 user32.EnumClipboardFormats.argtypes = (wintypes.UINT,)
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
 
 
 def _open_clipboard() -> bool:
@@ -259,7 +260,7 @@ def _clipboard_snapshot():
         user32.CloseClipboard()
 
 
-def _set_clipboard_text(text: str | None) -> bool:
+def _set_clipboard_text(text: str | None, private: bool = False) -> bool:
     if not _open_clipboard():
         return False
     try:
@@ -271,7 +272,17 @@ def _set_clipboard_text(text: str | None) -> bool:
         p = kernel32.GlobalLock(h)
         ctypes.memmove(p, data, len(data))
         kernel32.GlobalUnlock(h)
-        return bool(user32.SetClipboardData(CF_UNICODETEXT, h))
+        ok = bool(user32.SetClipboardData(CF_UNICODETEXT, h))
+        if private:
+            # keep what Updraft types out of Win+V clipboard history and cloud clipboard sync
+            for name in ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"):
+                fmt = user32.RegisterClipboardFormatW(name)
+                z = kernel32.GlobalAlloc(0x0002, 4)
+                zp = kernel32.GlobalLock(z)
+                ctypes.memmove(zp, b"\0\0\0\0", 4)  # DWORD 0 = not allowed
+                kernel32.GlobalUnlock(z)
+                user32.SetClipboardData(fmt, z)
+        return ok
     finally:
         user32.CloseClipboard()
 
@@ -280,10 +291,10 @@ def _paste_text(text: str) -> bool:
     snap = _clipboard_snapshot()
     if snap is None:
         return False
-    if not _set_clipboard_text(text.replace("\n", "\r\n")):
+    if not _set_clipboard_text(text.replace("\n", "\r\n"), private=True):
         return False
     _send(_key(0x11), _key(0x56), _key(0x56, flags=KEYEVENTF_KEYUP), _key(0x11, flags=KEYEVENTF_KEYUP))  # Ctrl+V
-    time.sleep(0.25)  # let the app read the clipboard before we put the user's content back
+    time.sleep(0.35)  # let the app read the clipboard before we put the user's content back
     _set_clipboard_text(snap[1] if snap[0] == "text" else None)
     return True
 
