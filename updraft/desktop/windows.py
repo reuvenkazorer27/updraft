@@ -338,6 +338,30 @@ class WindowsDesktop:
         h = user32.WindowFromPoint(wintypes.POINT(x, y))
         return _info(user32.GetAncestor(h, GA_ROOT) if h else None)
 
+    def focus_point(self) -> tuple[int, int] | None:
+        """Where keyboard input lands, for the agent cursor: the text caret when the app
+        reports one, else the upper middle of the window in front."""
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return None
+        try:
+            class GUITHREADINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                            ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                            ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+            gi = GUITHREADINFO(cbSize=ctypes.sizeof(GUITHREADINFO))
+            tid = user32.GetWindowThreadProcessId(hwnd, None)
+            if user32.GetGUIThreadInfo(tid, ctypes.byref(gi)) and gi.hwndCaret and gi.rcCaret.bottom > gi.rcCaret.top:
+                pt = wintypes.POINT(gi.rcCaret.right, (gi.rcCaret.top + gi.rcCaret.bottom) // 2)
+                user32.ClientToScreen(gi.hwndCaret, ctypes.byref(pt))
+                return pt.x + 6, pt.y
+        except Exception:
+            pass
+        l, t, r, b = _rect(hwnd)
+        if r - l < 40 or b - t < 40:
+            return None
+        return (l + r) // 2, t + min(160, (b - t) // 3)
+
     def foreground(self) -> WindowInfo | None:
         return _info(user32.GetForegroundWindow())
 

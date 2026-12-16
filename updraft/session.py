@@ -471,6 +471,9 @@ class Session:
             raise UpdraftError(f"could not {line}: {e}") from None
         self.executing = False
         self.hub.event("ran", f"✓ {line}")
+        if w is not None and getattr(w, "rect", None) and w.rect[2] - w.rect[0] > 40:
+            l, t, r, _b = w.rect  # the agent cursor lands on the window it just opened
+            self.overlay("pulse", {"x": (l + r) // 2, "y": t + 18, "danger": False, "label": line[:42]})
         time.sleep(0.6)
         m = self._monitor(None)
         frame, im = self._shot(m.left, m.top, m.width, m.height)
@@ -537,8 +540,12 @@ class Session:
                     continue
                 if a.type == "annotate":
                     continue
-                if a.sx is not None:
-                    glide = self.overlay("pulse", {"x": a.sx, "y": a.sy, "danger": a.irreversible,
+                at = (a.sx, a.sy) if a.sx is not None else None
+                if at is None and a.type in ("type", "key"):  # keyboard: show where the keys land
+                    fp = getattr(self.desktop, "focus_point", None)
+                    at = fp() if fp else None
+                if at is not None:
+                    glide = self.overlay("pulse", {"x": at[0], "y": at[1], "danger": a.irreversible,
                                                    "label": (a.label or a.describe())[:42]})
                     if self.point_delay:  # let the user see where it is about to act
                         time.sleep(self.point_delay + (glide if isinstance(glide, float) else 0.0))
