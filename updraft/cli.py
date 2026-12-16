@@ -186,7 +186,12 @@ def _route_instant(session, brain) -> None:
 
     hub, inst = session.hub, Instant()
 
+    from .lexicon import USER_FILE_NAME, load_user_terms, normalize
+    from .session import HOME_DIR
+
     def route(text: str) -> None:
+        load_user_terms(HOME_DIR / USER_FILE_NAME)
+        text = normalize(text)  # "אס קיו אל" -> SQL, "גיטהאב נקודה קום" -> github.com
         plan = inst.match(text) if hub.brain not in ("thinking", "starting") else None
         if plan is None:
             brain.send(text)

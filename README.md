@@ -97,6 +97,21 @@ From the menu you can switch between **English** and **Hebrew** with one tap, tu
 | Magenta ring with a check mark | Waiting for your OK |
 | A small bubble next to it | The answer |
 
+### Technical terms and app names
+
+Speech recognition in one language often writes words from the other one phonetically. Updraft puts them back before anything acts on them:
+
+| Heard | Becomes |
+|---|---|
+| spelled letters, e.g. "es kyu el" | `SQL` (also URL, API, PDF, CSS, MP4 and 100+ known acronyms) |
+| "github dot com" | `github.com` |
+| "my sequel", "java script", "U R L" | `MySQL`, `JavaScript`, `URL` |
+| tool and product names | Python, Docker, Jira, Power BI, VLOOKUP and 150+ more |
+
+Installed apps are also matched by how their name sounds, so apps that are not on any list still open. Everyday words are left alone.
+
+Add your own words in `~/.updraft/terms.txt`, one per line, `heard = meant`. Changes apply on the next thing you say.
+
 ## How it works
 
 ```
