@@ -7,7 +7,6 @@ Typing and clicking need Accessibility; where the machine has not granted it, th
 checks say so instead of failing the run."""
 from __future__ import annotations
 
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -40,12 +39,12 @@ def main(out: Path) -> int:
     d.apply(a)
     time.sleep(0.8)
     d.capture(m.left, m.top, m.width, m.height).save(out / "2-textedit.png")
-    try:
-        txt = subprocess.run(["osascript", "-e", 'tell application "TextEdit" to get text of front document'],
-                             capture_output=True, text=True, timeout=10).stdout.strip()
-    except Exception as e:  # pragma: no cover
-        txt = f"(could not read: {e})"
+    _, els = d.elements(None, 80)  # read it back the way the brain would, through Accessibility
+    txt = " | ".join(e.value for e in els if e.role == "edit" and e.value)
     print("TextEdit has:", repr(txt))
+    hit = next((e for e in els if e.role == "button"), None)
+    if hit:
+        print("a button the brain could click:", hit.name, hit.rect)
 
     # the orb, its menu, and the agent cursor
     from updraft.gate import Gate
