@@ -192,3 +192,26 @@ def test_codex_models_come_from_the_accounts_own_list(tmp_path):
     assert codex_models(str(tmp_path)) == [{"id": "gpt-6-luna", "name": "GPT-6-Luna"},
                                            {"id": "gpt-5.6-luna", "name": "GPT-5.6-Luna"}]
     assert codex_models(str(tmp_path / "missing")) == []
+
+
+def test_model_list_opens_and_the_pick_restarts_the_brain():
+    import types
+
+    from updraft.orb import Orb
+
+    h = hub()
+    h.brain_kind = "chatgpt"
+    h.accounts["chatgpt"] = {"models": [{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]}
+    switched = []
+    h.on_brain_switch = switched.append
+    o = types.SimpleNamespace(hub=h, model_open=False, menu_open=True, T=lambda k: k,
+                              _render_menu=lambda: None, _save_pos=lambda: None, _close_menu=lambda: None)
+    o._model_options = types.MethodType(Orb._model_options, o)
+    o._menu_items = types.MethodType(Orb._menu_items, o)
+    click = types.MethodType(Orb._menu_click, o)
+    click("model")
+    assert o.model_open and [k for k, *_ in o._menu_items() if k.startswith("mopt:")] == ["mopt:", "mopt:gpt-6-luna"]
+    click("mopt:gpt-6-luna")
+    assert not o.model_open and h.brain_models["chatgpt"] == "gpt-6-luna" and switched == ["chatgpt"]
+    click("model"); click("mopt:")  # back to the CLI's default
+    assert h.brain_models["chatgpt"] is None and switched == ["chatgpt", "chatgpt"]
