@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 
@@ -555,6 +556,7 @@ def test_lexicon_user_terms_file(tmp_path):
     lexicon.TERMS.pop("סיילספורס", None)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows keyboard hook")
 def test_hold_to_talk_keys():
     from updraft.desktop.windows import HotkeyHook
     calls = []

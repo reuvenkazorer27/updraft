@@ -46,11 +46,13 @@ class _OrbView(AppKit.NSView):
     def acceptsFirstMouse_(self, ev):
         return True
 
+    @objc.python_method
     def _local(self, ev):
         p = self.convertPoint_fromView_(ev.locationInWindow(), None)
         s = scale()
         return int(p.x * s), int(p.y * s)
 
+    @objc.python_method
     def _send(self, fn, ev, with_xy: bool = True):
         if _injected(ev):
             return  # the agent never presses its own button
