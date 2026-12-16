@@ -35,6 +35,7 @@ from ApplicationServices import (  # noqa: E402  (pyobjc-framework-ApplicationSe
     AXUIElementCopyAttributeValue,
     AXUIElementCreateApplication,
     AXUIElementCreateSystemWide,
+    AXUIElementGetPid,
     AXUIElementPerformAction,
     AXUIElementSetAttributeValue,
     AXValueGetValue,
@@ -122,6 +123,21 @@ def _pid_of(window_id: str) -> int | None:
         if int(w[Quartz.kCGWindowNumber]) == num:
             return int(w[Quartz.kCGWindowOwnerPID])
     return None
+
+
+def front_pid() -> int | None:
+    """The app in front. Asked through Accessibility: NSWorkspace's frontmostApplication only
+    updates in a process whose Cocoa loop is running, and goes stale in a worker thread."""
+    app = _ax(AXUIElementCreateSystemWide(), "AXFocusedApplication")
+    if app is not None:
+        err, pid = AXUIElementGetPid(app, None)
+        if err == kAXErrorSuccess and pid:
+            return int(pid)
+    wins = _cg_windows()
+    if wins:
+        return int(wins[0][Quartz.kCGWindowOwnerPID])
+    a = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(a.processIdentifier()) if a is not None else None
 
 
 def own_window_at(x: int, y: int) -> bool:
@@ -308,14 +324,14 @@ class MacDesktop:
         return [_info(w) for w in _cg_windows()]
 
     def foreground(self) -> WindowInfo | None:
-        app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-        if app is None:
+        pid = front_pid()
+        if pid is None:
             return None
-        pid = int(app.processIdentifier())
         for w in _cg_windows():
             if int(w[Quartz.kCGWindowOwnerPID]) == pid:
                 return _info(w)
-        name = str(app.localizedName() or "")
+        app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        name = str(app.localizedName() or "") if app is not None else ""
         return WindowInfo(id=f"p{pid}", title=name, process=name)
 
     def window_at(self, x: int, y: int) -> WindowInfo | None:
@@ -433,10 +449,7 @@ class MacDesktop:
             info = next((i for i in self.list_windows() if i.id == window_id), None)
         else:
             info = self.foreground()
-            pid = None
-            app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
-            if app is not None:
-                pid = int(app.processIdentifier())
+            pid = front_pid()
         if pid is None:
             return info, []
         root, _ = _ax_window_for(pid, info.rect if info and not info.id.startswith("p") else None)

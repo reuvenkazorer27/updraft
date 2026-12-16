@@ -42,9 +42,15 @@ def main(out: Path) -> int:
     _, els = d.elements(None, 80)  # read it back the way the brain would, through Accessibility
     txt = " | ".join(e.value for e in els if e.role == "edit" and e.value)
     print("TextEdit has:", repr(txt))
-    hit = next((e for e in els if e.role == "button"), None)
-    if hit:
-        print("a button the brain could click:", hit.name, hit.rect)
+    print("buttons the brain could click:", [e.name for e in els if e.role == "button"][:8])
+
+    # switch away and back by window id, the way focus_window does
+    te = d.foreground()
+    d.launch("Finder", "Finder")
+    time.sleep(1)
+    print("after opening Finder, in front:", d.foreground().process)
+    back = d.focus(te.id)
+    print("focus_window back to", te.id, "->", back.process, back.title)
 
     # the orb, its menu, and the agent cursor
     from updraft.gate import Gate
