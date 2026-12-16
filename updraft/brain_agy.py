@@ -130,6 +130,9 @@ class AgyBrain(BaseBrain):
         e = msg.get("event")
         if e == "init":
             self.conversation_id = msg.get("conversation_id") or self.conversation_id
+            model = (msg.get("init") or {}).get("model")
+            if model:
+                self.hub.model_in_use["gemini"] = str(model)
         elif e == "step_update":
             su = msg.get("step_update") or {}
             if su.get("step_type") == "tool" and su.get("state") == "ACTIVE":

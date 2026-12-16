@@ -111,6 +111,11 @@ Updraft works the same with three assistants. Pick one in the orb's menu (the âœ
 | **ChatGPT** | `npm install -g @openai/codex` | `codex login`, *Sign in with ChatGPT* |
 | **Gemini** | `irm https://antigravity.google/cli/install.ps1 \| iex` (PowerShell) | `agy login`, *Sign in with Google* |
 
+Under the switch, the menu shows:
+
+- **Model:** the model the brain uses. Click it to go to the next one. The list is what each CLI offers your account: Opus, Sonnet and Haiku for Claude, your ChatGPT plan's models for Codex, and the models `agy models` lists for Gemini. The choice is kept per brain.
+- **Accounts, usage left:** each subscription, whether it is signed in, its plan, and how much is left of its limits (for example 60% of the 5-hour window and 89% of the week for Claude). A signed-out one has a **Sign in** button that opens that CLI's own sign-in in a terminal window; you sign in there yourself. Nothing here uses up a request: Claude reports its limits with each answer, Codex and Antigravity have their own usage commands.
+
 Every brain gets the same Updraft tools, instructions and safety gate, and nothing else:
 
 - **ChatGPT** runs `codex exec` per request and resumes the same thread, so follow-ups keep their context. Its shell, browser and computer-use tools are switched off, the sandbox is read-only, and your own `~/.codex/config.toml` is not loaded, so the Codex app's plugins and settings stay out of it.

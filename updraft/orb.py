@@ -103,13 +103,17 @@ UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 
 TEXT = {
     "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתסיימו לדבר · לחיצה שולחת עכשיו", "thinking": "עובד",
            "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
-           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול", "m_hold": "דיבור בהחזקה", "m_male": "קול גברי", "m_female": "קול נשי", "m_holdtalk": "החזיקו ודברו",
+           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול", "m_hold": "דיבור בהחזקה", "m_male": "קול גברי", "m_female": "קול נשי", "a_signin": "התחברות", "a_install": "התקנה", "m_model": "מודל", "a_head": "חשבונות · כמה נשאר",
+           "a_out": "לא מחובר", "a_default": "ברירת מחדל", "a_first": "מחובר · המכסה אחרי בקשה",
+           "a_checking": "בודק…", "a_ok": "מחובר", "w_5h": "5 שעות", "w_week": "שבוע", "w_month": "חודש", "w_day": "יום", "m_holdtalk": "החזיקו ודברו",
            "hello_hold": "היי! החזיקו Ctrl+Space ודברו",
            "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
            "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
     "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you finish · click to send now", "thinking": "Working",
            "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
-           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies", "m_hold": "Hold to talk", "m_male": "Male voice", "m_female": "Female voice", "m_holdtalk": "Hold and talk",
+           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies", "m_hold": "Hold to talk", "m_male": "Male voice", "m_female": "Female voice", "a_signin": "Sign in", "a_install": "Install", "m_model": "Model", "a_head": "ACCOUNTS · USAGE LEFT",
+           "a_out": "Signed out", "a_default": "Default", "a_first": "Signed in · usage after a request",
+           "a_checking": "Checking…", "a_ok": "Signed in", "w_5h": "5h", "w_week": "week", "w_month": "month", "w_day": "day", "m_holdtalk": "Hold and talk",
            "hello_hold": "Hi! Hold Ctrl+Space and talk",
            "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
            "m_quit": "Quit Updraft", "hello": "Hi! Click me or press Ctrl+Space and talk"},
@@ -176,6 +180,19 @@ class Layer:
 
 # Menu controls are solid colours. Drawing a see-through colour onto the panel replaces its
 # pixels instead of blending, which punched see-through holes that looked white on light windows.
+PANEL = (16, 13, 44)
+
+
+def _short_model(m: str) -> str:
+    """claude-opus-5-5 -> Opus 5.5; gemini-4-hydrogen-low -> Hydrogen low; others as they are."""
+    import re as _re
+    k = _re.match(r"claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)", m)
+    if k:
+        return f"{k.group(1).title()} {k.group(2)}.{k.group(3)}"
+    k = _re.match(r"gemini-\d+-(\w+)-(\w+)", m)
+    if k:
+        return f"{k.group(1).title()} {k.group(2)}"
+    return m
 SEG_OFF = (37, 34, 70, 255)
 SEG_EDGE = (70, 66, 104, 255)
 TOGGLE_OFF = (64, 61, 96, 255)
@@ -208,6 +225,8 @@ class Orb:
         try:  # hold-to-talk and the brain are remembered between runs
             prefs = json.loads(self._prefs.read_text(encoding="utf-8"))
             self.hub.hold_to_talk = bool(prefs.get("hold", False))
+            if isinstance(prefs.get("models"), dict):
+                self.hub.brain_models.update({k: v for k, v in prefs["models"].items() if isinstance(v, str)})
             if prefs.get("voice_gender") in ("male", "female"):
                 self.hub.voice_gender = prefs["voice_gender"]
         except Exception:
@@ -265,7 +284,8 @@ class Orb:
     def _save_pos(self) -> None:
         try:
             self._prefs.write_text(json.dumps({"x": self.x, "y": self.y, "hold": bool(self.hub.hold_to_talk),
-                                               "brain": self.hub.brain_kind, "voice_gender": self.hub.voice_gender}), encoding="utf-8")
+                                               "brain": self.hub.brain_kind, "voice_gender": self.hub.voice_gender,
+                                               "models": {k: v for k, v in self.hub.brain_models.items() if v}}), encoding="utf-8")
         except OSError:
             pass
 
@@ -287,7 +307,7 @@ class Orb:
                 if msg == WM_MOUSEMOVE:
                     hv = self._menu_hit(cx, cy)
                     if hv != self.menu_hover:
-                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender")) else hv
+                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender", "acct")) else hv
                         self._render_menu()
                     return 0
                 if msg == WM_LBUTTONUP:
@@ -353,6 +373,9 @@ class Orb:
             return
         self.menu_open = True
         self.menu_hover = None
+        if self.hub.on_brain_switch is not None:
+            from .accounts import refresh
+            refresh(self.hub)  # sign-in and usage, in the background; the menu redraws when they arrive
         self._render_menu()
 
     def _close_menu(self) -> None:
@@ -376,6 +399,10 @@ class Orb:
         items.append(("lang", "", "", "globe"))
         if h.on_brain_switch is not None:
             items.append(("brain", "", "", "spark"))
+            items.append(("model", self.T("m_model"), "", "chip"))
+            items.append(("acct_head", "", "", ""))
+            for kind in ("claude", "chatgpt", "gemini"):
+                items.append((f"acct:{kind}", "", "", "dot"))
         items.append(("room", self.T("m_room"), "", "window"))
         items.append(("-",))
         items.append(("quit", self.T("m_quit"), "", "power"))
@@ -394,6 +421,11 @@ class Orb:
         elif kind == "bolt":
             d.polygon([(cx + r * 0.15, cy - r * 0.95), (cx - r * 0.6, cy + r * 0.12), (cx - r * 0.02, cy + r * 0.12),
                        (cx - r * 0.18, cy + r * 0.95), (cx + r * 0.6, cy - r * 0.15), (cx + r * 0.02, cy - r * 0.15)], fill=col)
+        elif kind == "chip":
+            d.rounded_rectangle((cx - r * 0.6, cy - r * 0.6, cx + r * 0.6, cy + r * 0.6), radius=r * 0.15, outline=col, width=lw)
+            for o in (-0.25, 0.25):
+                d.line((cx + r * o, cy - r * 0.95, cx + r * o, cy - r * 0.6), fill=col, width=lw)
+                d.line((cx + r * o, cy + r * 0.6, cx + r * o, cy + r * 0.95), fill=col, width=lw)
         elif kind == "person":
             d.ellipse((cx - r * 0.32, cy - r * 0.85, cx + r * 0.32, cy - r * 0.2), outline=col, width=lw)
             d.arc((cx - r * 0.7, cy - r * 0.05, cx + r * 0.7, cy + r * 1.35), 200, 340, fill=col, width=lw)
@@ -425,13 +457,19 @@ class Orb:
         u = lambda v: round(v * k * S)  # noqa: E731  css px -> supersampled px
         rtl = self.hub.lang == "he"
         items = self._menu_items()
-        W = u(272)
+        W = u(300)
         pad, row, sep = u(8), u(42), u(13)
         head = u(46)
-        H = head + sum(sep if it[0] == "-" else row for it in items) + pad
-        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=u(18), fill=(16, 13, 44, 246), outline=(255, 255, 255, 36), width=S)
+        arow = u(32)  # account rows are compact
+        hrow = u(24)
+        H = head + sum(sep if it[0] == "-" else (arow if it[0].startswith("acct:") else (hrow if it[0] == "acct_head" else row))
+                       for it in items) + pad
+        # Drawn on a solid surface with blending (RGB + "RGBA" draw), so the hover row, text edges
+        # and the frame mix into the panel colour. On a transparent image PIL replaces pixels
+        # instead, which let the windows behind the menu show through. Only the corners are cut.
+        img = Image.new("RGB", (W, H), PANEL)
+        d = ImageDraw.Draw(img, "RGBA")
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=u(18), fill=PANEL, outline=(255, 255, 255, 36), width=S)
         f_head, f_item, f_hint = _font(True, u(14)), _font(False, u(14.5)), _font(False, u(11.5))
         mx = (lambda x: W - x) if rtl else (lambda x: x)
 
@@ -462,6 +500,14 @@ class Orb:
                 y += sep
                 continue
             key, label, hint, icon = it
+            if key.startswith("acct:"):
+                self._account_row(d, key, y, arow, W, u, rtl, mx, text, f_hint)
+                y += arow
+                continue
+            if key == "acct_head":
+                text(mx(u(20)), y + u(6), self.T("a_head"), _font(True, u(10.5)), (130, 128, 180, 255))
+                y += hrow
+                continue
             r0 = (u(6), y + u(2), W - u(6), y + row - u(2))
             hover = self.menu_hover == key
             danger = key in ("stop", "quit", "cancel")
@@ -519,7 +565,22 @@ class Orb:
                 y += row
                 continue
             text(mx(u(46)), cyy - u(10), label, f_item, col)
-            if key in ("auto", "voice", "hold"):
+            if key == "model":
+                label_m = self._model_label()
+                vis = get_display(label_m, base_dir="R") if _HEB.search(label_m) else label_m
+                tw = d.textlength(vis, font=f_hint)
+                bw, bh = tw + u(30), u(24)
+                bx = mx(W - u(16)) - (0 if rtl else bw)
+                d.rounded_rectangle((bx, cyy - bh // 2, bx + bw, cyy + bh // 2), radius=bh // 2, fill=SEG_OFF, outline=SEG_EDGE, width=S)
+                if rtl:  # arrow on the left, pointing left
+                    d.text((bx + u(20), cyy - u(8)), vis, font=f_hint, fill=(236, 234, 255, 255))
+                    ax = bx + u(14)
+                    d.polygon([(ax, cyy - u(4)), (ax - u(5), cyy), (ax, cyy + u(4))], fill=(170, 168, 210, 255))
+                else:
+                    d.text((bx + u(10), cyy - u(8)), vis, font=f_hint, fill=(236, 234, 255, 255))
+                    ax = bx + bw - u(14)
+                    d.polygon([(ax, cyy - u(4)), (ax + u(5), cyy), (ax, cyy + u(4))], fill=(170, 168, 210, 255))
+            elif key in ("auto", "voice", "hold"):
                 on = {"auto": self.gate.autopilot, "voice": self.hub.voice, "hold": self.hub.hold_to_talk}[key]
                 tw_, th_ = u(36), u(20)
                 tx = mx(W - u(16)) - (0 if rtl else tw_)
@@ -536,6 +597,10 @@ class Orb:
                 d.text((hx, cyy - u(7)), hint, font=hf, fill=(170, 168, 210, 255))
             self.menu_rects.append((key, r0))
             y += row
+        shape = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(shape).rounded_rectangle((0, 0, W - 1, H - 1), radius=u(18), fill=255)
+        img = img.convert("RGBA")
+        img.putalpha(shape)
         out = img.resize((W // S, H // S), Image.LANCZOS)
         self.menu_rects = [(key, tuple(v / S for v in r)) for key, r in self.menu_rects]
         # place it beside the orb, on the side with room
@@ -701,6 +766,65 @@ class Orb:
             img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha)))
         return img, cx - hx / S, cy - hy / S
 
+    def _model_label(self) -> str:
+        """The model the active brain uses: the one picked, else the CLI's default (named when known)."""
+        h = self.hub
+        kind = h.brain_kind
+        chosen = h.brain_models.get(kind)
+        names = {m["id"]: m["name"] for m in (h.accounts.get(kind) or {}).get("models") or []}
+        if chosen:
+            return names.get(chosen, chosen)
+        used = h.model_in_use.get(kind)
+        if used:
+            return f"{self.T('a_default')} · {_short_model(used)}"
+        return self.T("a_default")
+
+    def _account_row(self, d, key, y, arow, W, u, rtl, mx, text, f_hint) -> None:
+        """One compact row per subscription: status dot, name, then usage left or a sign-in button."""
+        kind = key.split(":", 1)[1]
+        info = self.hub.accounts.get(kind) or {}
+        signed = info.get("signed_in")
+        r0 = (u(6), y + u(1), W - u(6), y + arow - u(1))
+        if self.menu_hover == key:
+            d.rounded_rectangle(r0, radius=u(10), fill=(90, 43, 255, 70))
+        cyy = y + arow // 2
+        dot = (52, 211, 153) if signed else ((221, 15, 107) if signed is False else (120, 118, 160))
+        d.ellipse((mx(u(26)) - u(4), cyy - u(4), mx(u(26)) + u(4), cyy + u(4)), fill=dot + (255,))
+        name = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini"}[kind]
+        active = self.hub.brain_kind == kind
+        f_name = _font(active, u(12.5))
+        text(mx(u(46)), cyy - u(8), name, f_name, (236, 234, 255, 255) if active else (190, 188, 225, 255))
+        # the plan, right after the name ("Pro", "Free"), or "signed out" in pink
+        nw = d.textlength(name, font=f_name)
+        sub = self.T("a_out") if signed is False else (str(info.get("plan") or "").title())
+        if sub:
+            text(mx(u(46) + nw + u(6)), cyy - u(6), sub, _font(False, u(10)),
+                 (255, 120, 160, 255) if signed is False else (130, 128, 180, 255))
+        right = mx(W - u(16))
+        if signed is False:
+            label = self.T("a_install" if info.get("installed") is False else "a_signin")
+            vis = get_display(label, base_dir="R") if _HEB.search(label) else label
+            tw = d.textlength(vis, font=f_hint)
+            bw, bh = tw + u(20), u(22)
+            bx = right - (0 if rtl else bw)
+            d.rounded_rectangle((bx, cyy - bh // 2, bx + bw, cyy + bh // 2), radius=bh // 2, fill=(90, 43, 255, 255))
+            d.text((bx + u(10), cyy - u(8)), vis, font=f_hint, fill=(255, 255, 255, 255))
+        else:
+            wins = (info.get("windows") or [])[:2]
+            if wins:
+                if rtl:
+                    of = {"5h": "מ-5 שעות", "week": "מהשבוע", "month": "מהחודש", "day": "מהיום"}
+                    label = "נשאר " + " · ".join(f"{max(0, 100 - int(w['used']))}% {of.get(w['label'], w['label'])}" for w in wins)
+                else:
+                    label = " · ".join(f"{max(0, 100 - int(w['used']))}% of {w['label']}" for w in wins) + " left"
+                hot = any(int(w["used"]) >= 80 for w in wins)
+                col = (255, 120, 160, 255) if hot else (170, 168, 210, 255)
+            else:
+                label = self.T("a_first" if (signed and kind == "claude") else ("a_ok" if signed else "a_checking"))
+                col = (150, 148, 200, 255)
+            text(right, cyy - u(7), label, _font(False, u(10.5)), col, anchor_end=True)
+        self.menu_rects.append((key, r0))
+
     def _menu_hit(self, cx: int, cy: int) -> str | None:
         for key, (x0, y0, x1, y1) in self.menu_rects:
             if x0 <= cx <= x1 and y0 <= cy <= y1:
@@ -719,6 +843,29 @@ class Orb:
                 h.on_brain_switch(kind)
             h.bump()
             self._render_menu()
+            return
+        if key == "model":
+            kind = h.brain_kind
+            opts = [None] + [m["id"] for m in (h.accounts.get(kind) or {}).get("models") or []]
+            cur = h.brain_models.get(kind)
+            nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else opts[min(1, len(opts) - 1)]
+            h.brain_models[kind] = nxt
+            self._save_pos()
+            if h.on_brain_switch is not None:
+                h.on_brain_switch(kind)  # restart the same brain with the new model
+            h.bump()
+            self._render_menu()
+            return
+        if key.startswith("acct:"):
+            from .accounts import open_login, refresh
+            kind = key.split(":", 1)[1]
+            info = h.accounts.get(kind) or {}
+            if info.get("signed_in") is False:
+                what = open_login(h, kind)
+                h.event("policy", f"opened {what}")
+                self._close_menu()
+            else:
+                refresh(h, (kind,), force=True)
             return
         if key.startswith("vgender:"):
             h.voice_gender = key.split(":", 1)[1]
@@ -786,6 +933,11 @@ class Orb:
     def _frame(self) -> None:
         h = self.hub
         now = time.monotonic()
+        if self.menu_open:
+            sig = repr(sorted(h.accounts.items()))
+            if sig != getattr(self, "_acct_sig", None):
+                self._acct_sig = sig
+                self._render_menu()
         if self.last_brain == "thinking" and h.brain == "ready":
             self.pop_until = now + 0.5
             self.answer_until = now + 14
@@ -1040,11 +1192,11 @@ class Orb:
         W = int(min(maxw, width) + pad * 2)
         H = int(sum(lh(f) for _, _, f in rows) + pad * 2 - (rows and lh(rows[-1][2]) * 0.18 or 0))
         W = max(W, round(120 * k) * S)
-        img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
+        img = Image.new("RGB", (W, H), PANEL)  # solid, like the menu: nothing behind shows through
+        d = ImageDraw.Draw(img, "RGBA")
         accent = {"pending": HOT, "listening": CYAN, "thinking": BLUE, "alert": HOT}.get(kind, UV)
         rad = round(18 * k) * S
-        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=rad, fill=(16, 13, 44, 244), outline=(255, 255, 255, 34), width=S)
+        d.rounded_rectangle((0, 0, W - 1, H - 1), radius=rad, fill=PANEL, outline=(255, 255, 255, 34), width=S)
         y = pad
         rtl_default = self.hub.lang == "he"
         for kind_r, txt, f in rows:
@@ -1058,6 +1210,10 @@ class Orb:
             x = W - pad - tw if (is_rtl and kind_r != "mono") else pad
             d.text((x, y), vis, font=f, fill=col)
             y += lh(f)
+        shape = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(shape).rounded_rectangle((0, 0, W - 1, H - 1), radius=rad, fill=255)
+        img = img.convert("RGBA")
+        img.putalpha(shape)
         return img.resize((W // S, H // S), Image.LANCZOS)
 
 

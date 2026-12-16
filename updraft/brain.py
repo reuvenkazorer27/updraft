@@ -284,7 +284,17 @@ class ClaudeBrain(BaseBrain):
             err = str(msg["result"]) if msg.get("is_error") and msg.get("result") else None
             self.turn_done(err, api_ms=msg.get("duration_api_ms"), turns=msg.get("num_turns"))
         elif t == "system" and msg.get("subtype") == "init":
+            if msg.get("model"):
+                self.hub.model_in_use["claude"] = str(msg["model"])
             self.hub.set_brain("ready")
+        elif t == "rate_limit_event":
+            from .accounts import claude_windows
+            wins = claude_windows(msg.get("rate_limit_info") or {})
+            if wins:
+                info = dict(self.hub.accounts.get("claude") or {})
+                info.update(windows=wins, signed_in=True)
+                self.hub.accounts["claude"] = info
+                self.hub.bump()
 
 
 Brain = ClaudeBrain  # the name older code and tests use
@@ -325,7 +335,9 @@ class BrainHost:
             self.kind = BRAIN_ALIASES.get(kind.lower(), "claude")
         if self.brain:
             self.brain.close()
-        b = make_brain(self.kind, self.hub, self.mcp_url, self.model if kind is None else None)
+        if self.model and self.kind not in self.hub.brain_models and kind is None:
+            self.hub.brain_models[self.kind] = self.model  # --model on the command line, for the first brain
+        b = make_brain(self.kind, self.hub, self.mcp_url, self.hub.brain_models.get(self.kind))
         b.memory_block = self.memory_block
         b.local_notes = self.local_notes
         self.brain = b
@@ -335,7 +347,8 @@ class BrainHost:
         self.hub.on_interrupt = self.interrupt
         ok = b.start()
         if ok and announce:
-            self.hub.say(b._msg("switched"), kind="answer")
+            model = self.hub.brain_models.get(self.kind)
+            self.hub.say(b._msg("switched") + (f" ({model})" if model else ""), kind="answer")
         return ok
 
     def send(self, text: str, echo: bool = True) -> None:

@@ -591,3 +591,26 @@ def test_wait_after_autopilot_pause_shows_the_card():
     time.sleep(0.4)
     assert h.pending is not None and h.pending.key == key
     t.join()
+
+
+def test_new_request_cancels_a_waiting_approval():
+    """A step waits for approval and the brain is blocked on it: a new spoken request
+    (POST /api/say) cancels it, so the new words are not left unheard."""
+    import json as _json
+    import urllib.request
+
+    from updraft.panel import Panel
+
+    d, g, h, s = make()
+    g.autopilot = False
+    s.capture()
+    s.preview([{"type": "click", "x": 100, "y": 70}])
+    assert g.pending is not None
+    heard = []
+    h.on_utterance = heard.append
+    panel = Panel(g, h).start()
+    req = urllib.request.Request(panel.url + "api/say", data=_json.dumps({"text": "תפתח את היומן"}).encode(),
+                                 headers={"content-type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        assert r.status == 200
+    assert g.pending is None and h.pending is None and heard == ["תפתח את היומן"]

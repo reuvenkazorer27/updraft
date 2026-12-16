@@ -49,6 +49,10 @@ class Hub:
         self.mic_toggle = 0
         self.listening = False                      # the orb / hotkey turned the mic on
         self.hold_to_talk = False                   # listen only while Ctrl+Space is held
+        self.brain_models: dict[str, str | None] = {}  # per brain: the model picked in the menu (None = CLI default)
+        self.model_in_use: dict[str, str] = {}      # per brain: the model the CLI reported
+        self.accounts: dict[str, dict] = {}         # per brain: signed_in, plan, usage windows (accounts.py)
+        self.voices: list[str] = []                 # the speech voices Edge reported
         self.voice_gender = "male"                  # spoken replies: male (Avri / Guy) or female (Hila / Aria)
         self.brain_kind = "claude"                  # which assistant thinks: claude | chatgpt | gemini
         self.on_brain_switch = None                 # callable(kind) set by live mode
