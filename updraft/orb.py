@@ -103,13 +103,13 @@ UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 
 TEXT = {
     "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתסיימו לדבר · לחיצה שולחת עכשיו", "thinking": "עובד",
            "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
-           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול", "m_hold": "דיבור בהחזקה", "m_holdtalk": "החזיקו ודברו",
+           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול", "m_hold": "דיבור בהחזקה", "m_male": "קול גברי", "m_female": "קול נשי", "m_holdtalk": "החזיקו ודברו",
            "hello_hold": "היי! החזיקו Ctrl+Space ודברו",
            "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
            "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
     "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you finish · click to send now", "thinking": "Working",
            "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
-           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies", "m_hold": "Hold to talk", "m_holdtalk": "Hold and talk",
+           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies", "m_hold": "Hold to talk", "m_male": "Male voice", "m_female": "Female voice", "m_holdtalk": "Hold and talk",
            "hello_hold": "Hi! Hold Ctrl+Space and talk",
            "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
            "m_quit": "Quit Updraft", "hello": "Hi! Click me or press Ctrl+Space and talk"},
@@ -174,6 +174,14 @@ class Layer:
             self.visible = False
 
 
+# Menu controls are solid colours. Drawing a see-through colour onto the panel replaces its
+# pixels instead of blending, which punched see-through holes that looked white on light windows.
+SEG_OFF = (37, 34, 70, 255)
+SEG_EDGE = (70, 66, 104, 255)
+TOGGLE_OFF = (64, 61, 96, 255)
+LINE = (44, 41, 72, 255)
+
+
 class Orb:
     BOX = 104      # css px of the orb window (orb + glow)
     D = 52         # css px orb diameter
@@ -197,8 +205,11 @@ class Orb:
         self._bubble_sig = None
         self._cache: dict = {}
         self._prefs = HOME / "orb.json"
-        try:  # hold-to-talk is remembered between runs
-            self.hub.hold_to_talk = bool(json.loads(self._prefs.read_text(encoding="utf-8")).get("hold", False))
+        try:  # hold-to-talk and the brain are remembered between runs
+            prefs = json.loads(self._prefs.read_text(encoding="utf-8"))
+            self.hub.hold_to_talk = bool(prefs.get("hold", False))
+            if prefs.get("voice_gender") in ("male", "female"):
+                self.hub.voice_gender = prefs["voice_gender"]
         except Exception:
             pass
         # the agent cursor: where Updraft is about to act (set from the session thread)
@@ -253,8 +264,8 @@ class Orb:
 
     def _save_pos(self) -> None:
         try:
-            self._prefs.write_text(json.dumps({"x": self.x, "y": self.y, "hold": bool(self.hub.hold_to_talk)}),
-                                   encoding="utf-8")
+            self._prefs.write_text(json.dumps({"x": self.x, "y": self.y, "hold": bool(self.hub.hold_to_talk),
+                                               "brain": self.hub.brain_kind, "voice_gender": self.hub.voice_gender}), encoding="utf-8")
         except OSError:
             pass
 
@@ -276,7 +287,7 @@ class Orb:
                 if msg == WM_MOUSEMOVE:
                     hv = self._menu_hit(cx, cy)
                     if hv != self.menu_hover:
-                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith("lang") else hv
+                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender")) else hv
                         self._render_menu()
                     return 0
                 if msg == WM_LBUTTONUP:
@@ -359,8 +370,12 @@ class Orb:
         items.append(("-",))
         items.append(("auto", self.T("m_auto"), "", "bolt"))
         items.append(("voice", self.T("m_voice"), "", "speaker"))
+        if h.voice:
+            items.append(("vgender", "", "", "person"))
         items.append(("hold", self.T("m_hold"), "", "mic"))
         items.append(("lang", "", "", "globe"))
+        if h.on_brain_switch is not None:
+            items.append(("brain", "", "", "spark"))
         items.append(("room", self.T("m_room"), "", "window"))
         items.append(("-",))
         items.append(("quit", self.T("m_quit"), "", "power"))
@@ -379,6 +394,16 @@ class Orb:
         elif kind == "bolt":
             d.polygon([(cx + r * 0.15, cy - r * 0.95), (cx - r * 0.6, cy + r * 0.12), (cx - r * 0.02, cy + r * 0.12),
                        (cx - r * 0.18, cy + r * 0.95), (cx + r * 0.6, cy - r * 0.15), (cx + r * 0.02, cy - r * 0.15)], fill=col)
+        elif kind == "person":
+            d.ellipse((cx - r * 0.32, cy - r * 0.85, cx + r * 0.32, cy - r * 0.2), outline=col, width=lw)
+            d.arc((cx - r * 0.7, cy - r * 0.05, cx + r * 0.7, cy + r * 1.35), 200, 340, fill=col, width=lw)
+        elif kind == "spark":
+            pts = []
+            for i in range(8):
+                rr = r * (0.95 if i % 2 == 0 else 0.3)
+                a = math.pi / 4 * i - math.pi / 2
+                pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+            d.polygon(pts, fill=col)
         elif kind == "globe":
             d.ellipse((cx - r * 0.85, cy - r * 0.85, cx + r * 0.85, cy + r * 0.85), outline=col, width=lw)
             d.ellipse((cx - r * 0.38, cy - r * 0.85, cx + r * 0.38, cy + r * 0.85), outline=col, width=lw)
@@ -427,13 +452,13 @@ class Orb:
         sub = {"idle": ("מוכן", "Ready"), "listening": ("מקשיב", "Listening"), "thinking": ("עובד", "Working"),
                "pending": ("ממתין לאישור", "Needs your OK"), "alert": ("נעצר", "Stopped")}[state][0 if rtl else 1]
         text(mx(W - u(16)), cy - u(7), sub, f_hint, (150, 148, 200, 255), anchor_end=True)
-        d.line((u(12), head - S, W - u(12), head - S), fill=(255, 255, 255, 22), width=S)
+        d.line((u(12), head - S, W - u(12), head - S), fill=LINE, width=S)
 
         self.menu_rects = []
         y = head
         for it in items:
             if it[0] == "-":
-                d.line((u(14), y + sep // 2, W - u(14), y + sep // 2), fill=(255, 255, 255, 20), width=S)
+                d.line((u(14), y + sep // 2, W - u(14), y + sep // 2), fill=LINE, width=S)
                 y += sep
                 continue
             key, label, hint, icon = it
@@ -446,6 +471,36 @@ class Orb:
             icol = HOT + (255,) if key == "stop" else (col if danger else (170, 190, 255, 255))
             cyy = y + row // 2
             self._icon(d, icon, mx(u(26)), cyy, u(8), icol, max(2, u(1.7)))
+            if key == "brain":
+                # segmented control: Claude | ChatGPT | Gemini (product names stay in English)
+                seg_w, seg_h, gap = u(64), u(28), u(5)
+                for j, (code, name) in enumerate((("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"))):
+                    sx = (u(46) + j * (seg_w + gap)) if not rtl else (W - u(46) - (j + 1) * seg_w - j * gap)
+                    on = self.hub.brain_kind == code
+                    d.rounded_rectangle((sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2), radius=seg_h // 2,
+                                        fill=((90, 43, 255, 255) if on else SEG_OFF),
+                                        outline=(SEG_EDGE if not on else (90, 43, 255, 255)), width=S)
+                    tw = d.textlength(name, font=f_hint)
+                    d.text((sx + (seg_w - tw) / 2, cyy - u(8)), name, font=f_hint, fill=(255, 255, 255, 255 if on else 170))
+                    self.menu_rects.append((f"brain:{code}", (sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2)))
+                y += row
+                continue
+            if key == "vgender":
+                # segmented control: male | female voice
+                seg_w, seg_h = u(96), u(28)
+                for j, code in enumerate(("male", "female")):
+                    name = self.T("m_" + code)
+                    sx = (u(46) + j * (seg_w + u(6))) if not rtl else (W - u(46) - (j + 1) * seg_w - j * u(6))
+                    on = self.hub.voice_gender == code
+                    d.rounded_rectangle((sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2), radius=seg_h // 2,
+                                        fill=((90, 43, 255, 255) if on else SEG_OFF),
+                                        outline=(SEG_EDGE if not on else (90, 43, 255, 255)), width=S)
+                    vis = get_display(name, base_dir="R") if _HEB.search(name) else name
+                    tw = d.textlength(vis, font=f_hint)
+                    d.text((sx + (seg_w - tw) / 2, cyy - u(8)), vis, font=f_hint, fill=(255, 255, 255, 255 if on else 170))
+                    self.menu_rects.append((f"vgender:{code}", (sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2)))
+                y += row
+                continue
             if key == "lang":
                 # segmented control: עברית | English
                 seg_w, seg_h = u(96), u(28)
@@ -455,8 +510,8 @@ class Orb:
                     sx = (u(46) + jj * (seg_w + u(6))) if not rtl else (W - u(46) - (jj + 1) * seg_w - jj * u(6))
                     on = self.hub.lang == code
                     d.rounded_rectangle((sx, cyy - seg_h // 2, sx + seg_w, cyy + seg_h // 2), radius=seg_h // 2,
-                                        fill=((90, 43, 255, 255) if on else (255, 255, 255, 14)),
-                                        outline=(255, 255, 255, 40 if not on else 0), width=S)
+                                        fill=((90, 43, 255, 255) if on else SEG_OFF),
+                                        outline=(SEG_EDGE if not on else (90, 43, 255, 255)), width=S)
                     vis = get_display(name, base_dir="R") if _HEB.search(name) else name
                     tw = d.textlength(vis, font=f_hint)
                     d.text((sx + (seg_w - tw) / 2, cyy - u(8)), vis, font=f_hint, fill=(255, 255, 255, 255 if on else 170))
@@ -469,7 +524,7 @@ class Orb:
                 tw_, th_ = u(36), u(20)
                 tx = mx(W - u(16)) - (0 if rtl else tw_)
                 d.rounded_rectangle((tx, cyy - th_ // 2, tx + tw_, cyy + th_ // 2), radius=th_ // 2,
-                                    fill=(CYAN + (255,)) if on else (255, 255, 255, 40))
+                                    fill=(CYAN + (255,)) if on else TOGGLE_OFF)
                 kx = tx + (tw_ - th_ // 2 - u(2) if on else th_ // 2 + u(2))
                 d.ellipse((kx - u(7), cyy - u(7), kx + u(7), cyy + u(7)), fill=(255, 255, 255, 255))
             elif hint:
@@ -655,6 +710,21 @@ class Orb:
     def _menu_click(self, key: str | None) -> None:
         h = self.hub
         if key is None:
+            return
+        if key.startswith("brain:"):
+            kind = key.split(":", 1)[1]
+            if kind != h.brain_kind and h.on_brain_switch is not None:
+                h.brain_kind = kind
+                self._save_pos()
+                h.on_brain_switch(kind)
+            h.bump()
+            self._render_menu()
+            return
+        if key.startswith("vgender:"):
+            h.voice_gender = key.split(":", 1)[1]
+            self._save_pos()
+            h.bump()
+            self._render_menu()
             return
         if key.startswith("lang:"):
             h.lang = key.split(":", 1)[1]

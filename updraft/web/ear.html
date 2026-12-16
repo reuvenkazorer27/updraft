@@ -149,9 +149,16 @@ function cleanForSpeech(t) {
   return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
           .replace(/[`#_>]/g, '').replace(/\n+/g, '. ').slice(0, 600);
 }
-function pickVoice(code) {
+// Edge's natural voices by gender; the menu picks male or female.
+const VOICE_NAMES = {
+  male: /\b(Avri|Guy|Andrew|Brian|Christopher|Eric|Roger|Steffan|Davis|David|Mark)\b/i,
+  female: /\b(Hila|Aria|Jenny|Ava|Emma|Michelle|Ana|Zira|Libby|Sonia)\b/i,
+};
+function pickVoice(code, gender) {
   const vs = speechSynthesis.getVoices().filter(x => x.lang && x.lang.toLowerCase().startsWith(code));
-  return vs.find(x => /natural|online/i.test(x.name)) || vs[0] || null;
+  const natural = vs.filter(x => /natural|online/i.test(x.name));
+  const want = VOICE_NAMES[gender === 'female' ? 'female' : 'male'];
+  return natural.find(x => want.test(x.name)) || vs.find(x => want.test(x.name)) || natural[0] || vs[0] || null;
 }
 function speak(text) {
   if (!window.speechSynthesis) return;
@@ -161,7 +168,7 @@ function speak(text) {
   const he = /[\u0590-\u05FF]/.test(text);
   const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.lang = he ? 'he-IL' : 'en-US';
-  const voice = pickVoice(he ? 'he' : 'en'); if (voice) u.voice = voice;
+  const voice = pickVoice(he ? 'he' : 'en', S && S.voice_gender); if (voice) u.voice = voice;
   u.rate = 1.08;
   u.onstart = () => { speaking = true; post('speaking', {on: true}); resetEar(); };
   const done = () => {

@@ -49,6 +49,9 @@ class Hub:
         self.mic_toggle = 0
         self.listening = False                      # the orb / hotkey turned the mic on
         self.hold_to_talk = False                   # listen only while Ctrl+Space is held
+        self.voice_gender = "male"                  # spoken replies: male (Avri / Guy) or female (Hila / Aria)
+        self.brain_kind = "claude"                  # which assistant thinks: claude | chatgpt | gemini
+        self.on_brain_switch = None                 # callable(kind) set by live mode
         self.heard = ""                             # live transcript while listening
         self.level = 0.0                            # mic level 0..1 for the orb's ring
         self.quit = False                         # bumped by the global hotkey

@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import webbrowser
 from importlib import resources
 from pathlib import Path
@@ -216,11 +217,11 @@ def _route_instant(session, brain) -> None:
             out = run_instant(session, plan)
             ms = (time.perf_counter() - t0) * 1000
             if "executed" not in out:
-                brain.send(text, echo=False)  # refused or not approved: let Claude look and decide
+                brain.send(text, echo=False)  # refused or not approved: let the brain look and decide
                 return
             say = (plan.say or {}).get(hub.lang) or plan.kind
             hub.event("timing", f"instant {plan.kind} {ms:.0f} ms", instant_ms=round(ms))
-            hub.say(f"{say} · {ms:.0f} ms", kind="answer")
+            hub.say(say, kind="answer")  # the timing stays in the log, not in what it says
             brain.local_notes.append(f"user said '{text}' -> {plan.kind} {plan.key or plan.text or plan.dy}")
 
         threading.Thread(target=job, daemon=True, name="updraft-instant").start()
@@ -233,7 +234,7 @@ def cmd_live(a) -> int:
     Claude Code session behind it, autopilot for reversible steps."""
     import time
 
-    from .brain import Brain
+    from .brain import BrainHost, saved_brain
     from .mcp_server import serve_http
 
     mode = "mock" if a.mock else "real"
@@ -241,17 +242,20 @@ def cmd_live(a) -> int:
     session.gate.autopilot = not a.approve_each
     session.live_default_foreground = True
     url = serve_http(session)
-    brain = Brain(session.hub, url, model=a.model)
-    brain.memory_block = session.memory.prompt_block()
+    brain = BrainHost(session.hub, url, a.brain or saved_brain(), model=a.model,
+                      memory_block=session.memory.prompt_block())
+    session.hub.on_brain_switch = lambda kind: threading.Thread(
+        target=brain.start, args=(kind, True), daemon=True, name="updraft-brain-switch").start()
     if not brain.start():
         return 1
     _route_instant(session, brain)
+    _eprint(f"[updraft] brain: {brain.brain.NAME}")
     _eprint("[updraft] LIVE. Click the orb or Ctrl+Space to talk. Hold the orb to approve, Esc Esc to stop, right-click for the menu.")
     _eprint(f"[updraft] control room: {panel.url}")
     if a.say:
         session.hub.on_utterance(" ".join(a.say))
     try:
-        while brain.proc and brain.proc.poll() is None and not session.hub.quit:
+        while not session.hub.quit:  # stays up if a brain fails, so another can be picked from the menu
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass
@@ -326,9 +330,16 @@ def cmd_uninstall(a) -> int:
 def cmd_doctor(a) -> int:
     ok = True
     print(f"updraft {__version__}  ·  python {sys.version.split()[0]}  ·  {sys.platform}")
-    claude = shutil.which("claude")
-    print(f"[{'ok' if claude else '!!'}] Claude Code CLI: {claude or 'not found on PATH'}")
-    ok &= bool(claude)
+    from .brain_agy import find_agy
+    from .brain_codex import find_codex
+
+    claude, codex, agy = shutil.which("claude"), find_codex(), find_agy()
+    print(f"[{'ok' if claude else '..'}] Claude Code CLI (brain: claude): {claude or 'not found on PATH'}")
+    print(f"[{'ok' if codex else '..'}] Codex CLI (brain: chatgpt): {codex or 'not installed (npm install -g @openai/codex)'}")
+    print(f"[{'ok' if agy else '..'}] Antigravity CLI (brain: gemini): {agy or 'not installed (see README)'}")
+    if not (claude or codex or agy):
+        print("[!!] no brain: install Claude Code, Codex CLI or Antigravity CLI and sign in")
+        ok = False
     if sys.platform != "win32":
         print("[!!] real desktop control needs Windows; --mock works everywhere")
         return 1
@@ -496,7 +507,9 @@ def main(argv: list[str] | None = None) -> int:
     lv = sub.add_parser("live", help="hands-free voice mode: talk to your computer (Ctrl+Space)")
     lv.add_argument("--mock", action="store_true", help="virtual desktop instead of this machine")
     lv.add_argument("--approve-each", action="store_true", help="no autopilot: approve every step")
-    lv.add_argument("--model", default=None, help="Claude model for the live session (default: your Claude Code default)")
+    lv.add_argument("--brain", default=None, choices=["claude", "chatgpt", "codex", "gemini", "agy"],
+                    help="who thinks: claude (Claude Code), chatgpt (Codex CLI) or gemini (Antigravity CLI); default: last used, else claude")
+    lv.add_argument("--model", default=None, help="model for the chosen brain (default: that CLI's default)")
     lv.add_argument("--open-panel", action="store_true", help="also open the full control room in the browser")
     lv.add_argument("--port", type=int, default=0)
     lv.add_argument("say", nargs="*", help="optional first instruction")

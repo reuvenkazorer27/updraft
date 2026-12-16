@@ -333,8 +333,9 @@ class Session:
             lines.append(f"{i}. {a.describe()}")
         # under autopilot a reversible batch runs straight away: don't flash "needs your OK"
         auto = self.gate.autopilot and not irreversible and not self.gate.stopped
-        self.hub.pending = None if auto else PendingView(key, lines, irreversible, comment, img[0], img[1],
-                                                         target.label if target else "")
+        self._pending_view = PendingView(key, lines, irreversible, comment, img[0], img[1],
+                                         target.label if target else "")
+        self.hub.pending = None if auto else self._pending_view
         self.hub.event("preview", f"ממתין לאישור / awaiting approval: {len(acts)} action(s)", key=key,
                        actions=lines, target=target.label if target else "")
         if not auto:
@@ -499,8 +500,14 @@ class Session:
         p = self.prepared
         if not p or p.key != key:
             raise UpdraftError("that preview_key is not the current preview; preview again")
-        self.gate.auto_authorize(key)  # the user's autopilot policy (no-op when off or irreversible)
-        self.hub.set_status("ממתין לאישור שלך / waiting for your approval")
+        if not self.gate.auto_authorize(key):  # the user's autopilot policy (no-op when off or irreversible)
+            # It really waits for the user now (autopilot off, or paused because they touched the
+            # mouse after the preview): always show what it waits for, never an empty wait.
+            pv = getattr(self, "_pending_view", None)
+            if self.hub.pending is None and pv is not None and pv.key == key:
+                self.hub.pending = pv
+                self.overlay("pending", None)
+            self.hub.set_status("ממתין לאישור שלך / waiting for your approval")
         verdict = self.gate.wait(key, max(1.0, min(600.0, wait_seconds)))
         if verdict == "denied":
             self._clear_pending("בוטל / cancelled by the user")
