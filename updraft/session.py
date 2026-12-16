@@ -331,12 +331,15 @@ class Session:
         lines = []
         for i, a in enumerate(acts, start=1):
             lines.append(f"{i}. {a.describe()}")
-        self.hub.pending = PendingView(key, lines, irreversible, comment, img[0], img[1],
-                                       target.label if target else "")
+        # under autopilot a reversible batch runs straight away: don't flash "needs your OK"
+        auto = self.gate.autopilot and not irreversible and not self.gate.stopped
+        self.hub.pending = None if auto else PendingView(key, lines, irreversible, comment, img[0], img[1],
+                                                         target.label if target else "")
         self.hub.event("preview", f"ממתין לאישור / awaiting approval: {len(acts)} action(s)", key=key,
                        actions=lines, target=target.label if target else "")
-        self.hub.set_status("ממתין לאישור שלך / waiting for your approval", working=False)
-        self.overlay("pending", None)
+        if not auto:
+            self.hub.set_status("ממתין לאישור שלך / waiting for your approval", working=False)
+            self.overlay("pending", None)
         irr = ("\nThis batch is IRREVERSIBLE: the user must hold the approve button to confirm."
                if irreversible else "")
         text = (f"PREVIEW ONLY - nothing ran. preview_key: {key}\n"
@@ -437,9 +440,11 @@ class Session:
         img = self.hub.last_image
         self.prepared = None
         self.gate.set_pending(key, False)
-        self.hub.pending = PendingView(key, [f"1. {line}"], False, comment or line, img[0], img[1], label)
+        auto = self.gate.autopilot and not self.gate.stopped
+        self.hub.pending = None if auto else PendingView(key, [f"1. {line}"], False, comment or line, img[0], img[1], label)
         self.hub.event("preview", f"ממתין לאישור / awaiting approval: {line}", key=key, actions=[line])
-        self.overlay("pending", None)
+        if not auto:
+            self.overlay("pending", None)
         self.gate.auto_authorize(key)
         verdict = self.gate.wait(key, max(1.0, min(600.0, wait_seconds)))
         if verdict != "approved":

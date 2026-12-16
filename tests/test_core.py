@@ -494,3 +494,13 @@ def test_memory_survives_a_file_in_another_encoding(tmp_path):
     p = tmp_path / "memory.md"
     p.write_bytes("- כלל\n".encode("cp1255"))
     assert Memory(p).rules() == [] and Memory(p).prompt_block() == ""
+
+
+def test_autopilot_does_not_flash_needs_your_ok():
+    d, g, h, s = make()
+    s.capture()
+    g.autopilot = True
+    s.preview([{"type": "click", "x": 100, "y": 100}])
+    assert h.pending is None  # reversible under autopilot: no approval card
+    s.preview([{"type": "click", "x": 100, "y": 100, "irreversible": True}])
+    assert h.pending is not None and h.pending.irreversible  # still asks for irreversible steps
