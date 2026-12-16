@@ -94,15 +94,105 @@ def _score(q: str, n: str) -> float:
     return difflib.SequenceMatcher(None, q, n).ratio() * 55
 
 
+# ---------------------------------------------------------------- sound-alike matching
+# Hebrew speech recognition writes English app names in Hebrew letters ("ספוטיפיי",
+# "פיגמה", "נוטיון"). Reduce both scripts to a consonant skeleton so any installed app
+# can be found by how its name sounds, not only through the alias table above.
+_HE = {"א": "", "ב": "b", "ג": "g", "ד": "d", "ה": "", "ו": "", "ז": "s", "ח": "k", "ט": "t", "י": "", "כ": "k",
+       "ך": "k", "ל": "l", "מ": "m", "ם": "m", "נ": "n", "ן": "n", "ס": "s", "ע": "", "פ": "p", "ף": "p", "צ": "ts",
+       "ץ": "ts", "ק": "k", "ר": "r", "ש": "s", "ת": "t"}
+_HE_GERESH = {"ג": "g", "צ": "ts", "ץ": "ts", "ז": "j", "ת": "t"}
+HEBREW = re.compile(r"[\u0590-\u05ff]")
+
+
+# letters spelled out in Hebrew: "וי אל סי" = VLC, "או בי אס" = OBS
+_LETTER_NAMES = {"איי": "a", "אי": "e", "בי": "b", "סי": "c", "די": "d", "אף": "f", "ג'י": "g", "אייץ'": "h", "ג'יי": "j",
+                 "קיי": "k", "אל": "l", "אם": "m", "אן": "n", "או": "o", "פי": "p", "קיו": "q", "אר": "r", "אס": "s",
+                 "טי": "t", "יו": "u", "וי": "v", "אקס": "x", "וואי": "y", "זי": "z", "זד": "z"}
+
+
+def _acronym(text: str) -> str:
+    words = unicodedata.normalize("NFKC", text).replace("׳", "'").split()
+    if len(words) >= 2 and all(w in _LETTER_NAMES for w in words):
+        return "".join(_LETTER_NAMES[w] for w in words)
+    return ""
+
+
+def _skeleton(text: str) -> str:
+    t = unicodedata.normalize("NFKC", text).lower().replace("׳", "'").replace("’", "'")
+    t = re.sub(r"[‎‏‪-‮⁦-⁩()\[\]{}.,:;!?\"`]", " ", t)
+    out = []
+    if HEBREW.search(t):
+        t = t.replace("״", "").replace("׳", "'")
+        for i, ch in enumerate(t):
+            if ch in _HE:
+                nxt = t[i + 1] if i + 1 < len(t) else ""
+                out.append(_HE_GERESH.get(ch, _HE[ch]) if nxt == "'" else _HE[ch])
+            elif ch.isdigit():
+                out.append(ch)
+    else:
+        t = re.sub(r"tion", "sn", t)
+        t = re.sub(r"ph", "p", t)
+        t = re.sub(r"ck|q|c(?=[aou]|$|[^eiy])", "k", t)
+        t = re.sub(r"c", "s", t)
+        t = re.sub(r"x", "ks", t)
+        t = re.sub(r"th", "t", t)
+        t = re.sub(r"sh|ch", "s", t)
+        for i, ch in enumerate(t):
+            if ch == "v" and i > 0 and t[i - 1] != " ":
+                out.append("b")  # Hebrew writes a middle v as ב: Canva = קאנבה
+                continue
+            if ch in "aeiouwyhv' -":
+                continue
+            out.append({"f": "p", "z": "s", "j": "g"}.get(ch, ch) if ch.isalnum() else "")
+    sk = "".join(out)
+    return re.sub(r"(.)\1+", r"\1", sk)  # double letters sound single
+
+
+_CONFUSED = {frozenset(p) for p in ("ts", "kg", "bp", "dt")}  # sounds speech-to-text mixes up
+
+
+def _sound_score(q: str, name: str) -> float:
+    ac = _acronym(q)
+    if ac:
+        words = _norm(name).split()
+        initials = "".join(w[0] for w in words if w)
+        return 88 if (words and words[0] == ac) or initials == ac else 0
+    a, b = _skeleton(q), _skeleton(name)
+    if len(a) < 2 or not b:
+        return 0
+    if a == b:
+        return 85
+    words = [_skeleton(w) for w in name.split()]
+    first = words[0] if words else ""
+    if a == first:
+        return 80
+    if len(a) >= 4 and a in words:  # "אקרובט" = the Acrobat in "Adobe Acrobat"
+        return 75
+    if b.startswith(a) and len(a) >= 5:
+        return 72
+    if len(a) <= 4:  # short names: exact, or one middle sound off (Notion: נוטיון), never more
+        for cand in (b, first):
+            diff = [(x, y) for x, y in zip(a, cand) if x != y]
+            if len(a) >= 3 and len(cand) == len(a) and len(diff) == 1 and frozenset(diff[0]) in _CONFUSED:
+                return 55
+        return 0
+    r = max(difflib.SequenceMatcher(None, a, b).ratio(), difflib.SequenceMatcher(None, a, first).ratio() if first else 0)
+    return r * 75 if r >= 0.8 else r * 40
+
+
 def resolve(query: str, apps: list[App]) -> tuple[App | None, list[App]]:
     """Best match and up to five candidates."""
     qs = _queries(query)
     if not qs:
         return None, []
+    spoken = [query] + [re.sub(r"^(?:את |ה(?=[א-ת]{3,}))", "", query.strip())]
     scored = []
     for a in apps:
         n = _norm(a.name)
         s = max(_score(q, n) for q in qs)
+        if HEBREW.search(query) and not HEBREW.search(n):  # said in Hebrew letters, named in English
+            s = max(s, max(_sound_score(q, a.name) for q in spoken))
         # prefer the real app over helpers like "... uninstall" / "... help"
         if re.search(r"(uninstall|help|readme|documentation|website|הסרת)", n):
             s -= 30

@@ -504,3 +504,27 @@ def test_autopilot_does_not_flash_needs_your_ok():
     assert h.pending is None  # reversible under autopilot: no approval card
     s.preview([{"type": "click", "x": 100, "y": 100, "irreversible": True}])
     assert h.pending is not None and h.pending.irreversible  # still asks for irreversible steps
+
+
+def test_apps_found_by_sound_when_said_in_hebrew_letters():
+    from updraft.apps import App, resolve
+    apps = [App(n, n) for n in ["Spotify", "Figma", "Notion", "Canva", "Brave", "Gemini", "Adobe Acrobat",
+                                 "VLC media player", "OBS Studio", "Slack", "Steam", "Microsoft Edge", "Game Bar"]]
+    for said, want in {"ספוטיפיי": "Spotify", "הפיגמה": "Figma", "נוטיון": "Notion", "קאנבה": "Canva",
+                       "בראב": "Brave", "ג'מיני": "Gemini", "אקרובט": "Adobe Acrobat", "וי אל סי": "VLC media player",
+                       "או בי אס": "OBS Studio"}.items():
+        best, _ = resolve(said, apps)
+        assert best and best.name == want, (said, best)
+    for word in ["שלום", "מחר", "כלב", "מה השעה", "שולחן", "בננה"]:  # everyday words open nothing
+        assert resolve(word, apps)[0] is None, word
+
+
+def test_keyboard_actions_show_the_agent_cursor():
+    d, g, h, s = make()
+    pulses = []
+    s.overlay = lambda kind, payload: pulses.append(payload) if kind == "pulse" else None
+    d.focus_point = lambda: (500, 300)
+    s.capture()
+    g.autopilot = True
+    s.act([{"type": "click", "x": 100, "y": 100}, {"type": "type", "text": "hello"}])
+    assert len(pulses) == 2 and (pulses[1]["x"], pulses[1]["y"]) == (500, 300)  # the typing is shown too
