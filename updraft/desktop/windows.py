@@ -624,14 +624,38 @@ class HotkeyHook:
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN = 13, 0x0100, 0x0104
     LLKHF_INJECTED = 0x10
 
-    def __init__(self, on_stop, on_approve, on_mic=None, on_physical=None) -> None:
+    WM_KEYUP, WM_SYSKEYUP = 0x0101, 0x0105
+
+    def __init__(self, on_stop, on_approve, on_mic=None, on_physical=None,
+                 on_mic_down=None, on_mic_up=None, hold=lambda: False) -> None:
         self.on_stop, self.on_approve, self.on_mic = on_stop, on_approve, on_mic
         self.on_physical = on_physical
+        self.on_mic_down, self.on_mic_up, self.hold = on_mic_down, on_mic_up, hold
         self._last_esc = 0.0
+        self._held = False  # Ctrl+Space is being held in hold-to-talk mode
         self.thread = threading.Thread(target=self._run, daemon=True, name="updraft-hotkeys")
 
     def start(self) -> None:
         self.thread.start()
+
+    def mic_down(self) -> None:
+        """Ctrl+Space went down: toggle the mic, or in hold-to-talk mode start listening
+        (key repeat while it is held does nothing)."""
+        if self.hold() and self.on_mic_down:
+            if not self._held:
+                self._held = True
+                self.on_mic_down()
+        elif self.on_mic:
+            self.on_mic()
+
+    def key_up(self, vk: int) -> bool:
+        """A key came up. Letting go of Space or Ctrl ends a hold. True = swallow it."""
+        if self._held and vk in (0x20, 0x11, 0xA2, 0xA3):
+            self._held = False
+            if self.on_mic_up:
+                self.on_mic_up()
+            return vk == 0x20
+        return False
 
     def _run(self) -> None:
         class KBD(ctypes.Structure):
@@ -646,6 +670,10 @@ class HotkeyHook:
 
         def proc(n, wparam, lparam):
             try:
+                if n == 0 and wparam in (self.WM_KEYUP, self.WM_SYSKEYUP):
+                    k = ctypes.cast(lparam, ctypes.POINTER(KBD)).contents
+                    if not (k.flags & self.LLKHF_INJECTED) and self.key_up(k.vkCode):
+                        return 1
                 if n == 0 and wparam in (self.WM_KEYDOWN, self.WM_SYSKEYDOWN):
                     k = ctypes.cast(lparam, ctypes.POINTER(KBD)).contents
                     if not (k.flags & self.LLKHF_INJECTED):
@@ -666,7 +694,7 @@ class HotkeyHook:
                             alt = user32.GetAsyncKeyState(0x12) & 0x8000
                             shift = user32.GetAsyncKeyState(0x10) & 0x8000
                             if ctrl and not alt and not shift:
-                                self.on_mic()
+                                self.mic_down()
                                 return 1
                         elif self.on_physical and k.vkCode not in (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
                             self.on_physical("key")

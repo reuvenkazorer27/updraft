@@ -97,6 +97,10 @@ From the menu you can switch between **English** and **Hebrew** with one tap, tu
 | Magenta ring with a check mark | Waiting for your OK |
 | A small bubble next to it | The answer |
 
+### Hold to talk
+
+In a shared room the open mic also hears other people. Turn on **Hold to talk** in the orb's menu: Updraft then listens only while you hold Ctrl+Space, and sends what you said the moment you let go, pauses included. Nobody else, and not Updraft's own voice, gets in while the keys are up. The setting is remembered.
+
 ### Technical terms and app names
 
 Speech recognition in one language often writes words from the other one phonetically. Updraft puts them back before anything acts on them:

@@ -57,8 +57,9 @@ function stopLevel() {
 const IDLE_OFF_MS = 30000;
 let lastActivity = Date.now();
 setInterval(() => {
-  if (on && (heard || interim) && Date.now() - lastVoice > PAUSE_MS) flush();
-  const busy = speaking || heard || interim || (S && (S.brain === 'thinking' || S.pending));
+  const hold = !!(S && S.hold);  // hold-to-talk: it sends when the keys come up, never on a pause
+  if (on && !hold && (heard || interim) && Date.now() - lastVoice > PAUSE_MS) flush();
+  const busy = hold || speaking || heard || interim || (S && (S.brain === 'thinking' || S.pending));
   if (busy) lastActivity = Date.now();
   else if (on && Date.now() - lastActivity > IDLE_OFF_MS) { post('listen', {on: false}); lastActivity = Date.now(); }
 }, 200);
@@ -189,7 +190,7 @@ function voiceTick() {
 }
 if (window.speechSynthesis) speechSynthesis.getVoices();
 
-let fails = 0;
+let fails = 0, stopTimer = 0;
 async function loop() {
   for (;;) {
     try {
@@ -199,8 +200,13 @@ async function loop() {
       voiceTick();
       const wantLang = S.lang || 'he';
       if (wantLang !== lang) { lang = wantLang; if (on) { stop(); start(); } }
+      if (S.listening && stopTimer) { clearTimeout(stopTimer); stopTimer = 0; }  // held again in time
       if (S.listening && !on && !speaking) start();
-      else if (!S.listening && on) stop();
+      else if (!S.listening && on && !stopTimer) {
+        // hold-to-talk: the keys came up. Give the recognizer a moment for the last word, then send.
+        if (S.hold) stopTimer = setTimeout(() => { stopTimer = 0; if (!S.listening) stop(); }, 900);
+        else stop();
+      }
     } catch (e) {
       if (++fails > 8) { stop(); window.close(); return; }  // updraft is gone: don't linger in the background
       await new Promise(r => setTimeout(r, 1200));
