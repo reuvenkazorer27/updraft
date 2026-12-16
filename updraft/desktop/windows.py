@@ -208,6 +208,97 @@ ACTIONABLE = {"button", "edit", "link", "menuitem", "listitem", "tab", "checkbox
               "combobox", "treeitem", "slider", "spinner", "row", "header", "document"}
 
 
+# ---------------------------------------------------------------- clipboard paste
+CF_UNICODETEXT = 13
+_CLIP_TEXT_FORMATS = {1, 7, 13, 16}  # text, OEM text, unicode text, locale
+kernel32.GlobalAlloc.restype = ctypes.c_void_p
+kernel32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+kernel32.GlobalLock.restype = ctypes.c_void_p
+kernel32.GlobalLock.argtypes = (ctypes.c_void_p,)
+kernel32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+user32.GetClipboardData.restype = ctypes.c_void_p
+user32.SetClipboardData.restype = ctypes.c_void_p
+user32.SetClipboardData.argtypes = (wintypes.UINT, ctypes.c_void_p)
+user32.EnumClipboardFormats.argtypes = (wintypes.UINT,)
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
+
+
+def _open_clipboard() -> bool:
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _clipboard_snapshot():
+    """('text', str) | ('empty', None) | None when it holds something we cannot put back."""
+    if not _open_clipboard():
+        return None
+    try:
+        fmts, f = set(), 0
+        while True:
+            f = user32.EnumClipboardFormats(f)
+            if not f:
+                break
+            fmts.add(f)
+        if not fmts:
+            return ("empty", None)
+        if CF_UNICODETEXT not in fmts:
+            return None
+        if any(x < 0xC000 and x not in _CLIP_TEXT_FORMATS for x in fmts):
+            return None  # an image, files, rich content: don't risk losing it
+        h = user32.GetClipboardData(CF_UNICODETEXT)
+        p = kernel32.GlobalLock(h) if h else None
+        if not p:
+            return None
+        try:
+            return ("text", ctypes.wstring_at(p))
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
+
+
+def _set_clipboard_text(text: str | None, private: bool = False) -> bool:
+    if not _open_clipboard():
+        return False
+    try:
+        user32.EmptyClipboard()
+        if text is None:
+            return True
+        data = (text + "\0").encode("utf-16-le")
+        h = kernel32.GlobalAlloc(0x0002, len(data))  # GMEM_MOVEABLE
+        p = kernel32.GlobalLock(h)
+        ctypes.memmove(p, data, len(data))
+        kernel32.GlobalUnlock(h)
+        ok = bool(user32.SetClipboardData(CF_UNICODETEXT, h))
+        if private:
+            # keep what Updraft types out of Win+V clipboard history and cloud clipboard sync
+            for name in ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"):
+                fmt = user32.RegisterClipboardFormatW(name)
+                z = kernel32.GlobalAlloc(0x0002, 4)
+                zp = kernel32.GlobalLock(z)
+                ctypes.memmove(zp, b"\0\0\0\0", 4)  # DWORD 0 = not allowed
+                kernel32.GlobalUnlock(z)
+                user32.SetClipboardData(fmt, z)
+        return ok
+    finally:
+        user32.CloseClipboard()
+
+
+def _paste_text(text: str) -> bool:
+    snap = _clipboard_snapshot()
+    if snap is None:
+        return False
+    if not _set_clipboard_text(text.replace("\n", "\r\n"), private=True):
+        return False
+    _send(_key(0x11), _key(0x56), _key(0x56, flags=KEYEVENTF_KEYUP), _key(0x11, flags=KEYEVENTF_KEYUP))  # Ctrl+V
+    time.sleep(0.35)  # let the app read the clipboard before we put the user's content back
+    _set_clipboard_text(snap[1] if snap[0] == "text" else None)
+    return True
+
+
 class WindowsDesktop:
     name = "windows"
     real = True
@@ -462,6 +553,15 @@ class WindowsDesktop:
             self.focus(a.window or "")
 
     def _type(self, text: str) -> None:
+        """Type text. Pasting through the clipboard is fast and arrives intact everywhere
+        (key-by-key Unicode input gets dropped or reordered by some apps, e.g. Windows 11
+        Notepad). The user's clipboard is restored right after. If it holds something that
+        is not plain text (an image, files), we type key by key instead, slowly."""
+        if len(text) >= 3 and _paste_text(text):
+            return
+        self._type_keys(text, delay=0.015)
+
+    def _type_keys(self, text: str, delay: float = 0.015) -> None:
         for ch in text:
             if ch == "\n":
                 _send(_key(0x0D), _key(0x0D, flags=KEYEVENTF_KEYUP))
@@ -471,8 +571,10 @@ class WindowsDesktop:
                 units = ch.encode("utf-16-le")
                 for j in range(0, len(units), 2):
                     code = int.from_bytes(units[j:j + 2], "little")
-                    _send(_key(0, code, KEYEVENTF_UNICODE), _key(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-            time.sleep(0.004)
+                    _send(_key(0, code, KEYEVENTF_UNICODE))
+                    time.sleep(0.002)
+                    _send(_key(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+            time.sleep(delay)
 
     def _chord(self, chord: str) -> None:
         mods, main = parse_chord(chord)
