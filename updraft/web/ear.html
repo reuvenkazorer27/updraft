@@ -79,8 +79,9 @@ function start() {
     if (speaking || Date.now() < echoUntil) {
       // while it talks, the mic also hears the reply: ignore that, but a real voice interrupts it
       if (isEcho(fin + ' ' + mid)) return;
-      if (speaking) { speechSynthesis.cancel(); post('speaking', {on: false}); }
       fin = stripEcho(fin); mid = stripEcho(mid);  // drop the tail of our own reply glued before the user's words
+      if (!words(fin + ' ' + mid).length) return;
+      if (speaking) { bargedIn = true; speechSynthesis.cancel(); post('speaking', {on: false}); }
     }
     if (fin) heard = (heard + ' ' + fin).trim();
     interim = mid;
@@ -102,24 +103,46 @@ function stop() {
 }
 
 // ---- spoken replies -------------------------------------------------------
-let lastSaid = Date.now() / 1000, speaking = false, wasListening = false, spokenWords = new Set(), echoUntil = 0;
+let spokenText = ' ', bargedIn = false, lastSaid = Date.now() / 1000, speaking = false, wasListening = false, spokenGrams = new Set(), echoUntil = 0;
+// ---- telling our own voice apart from the user's ---------------------------
+// The recognizer hears the reply through the speakers, but rarely writes it the way we
+// wrote it: words get glued ("פורמטקסט"), cut off ("נת"), prefixed ("ו", "ה") or sound-spelled
+// ("JSON" -> "סין"). So compare runs of 3 letters, not whole words.
+const FINALS = {'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ'};
+function letters(t) {
+  return t.toLowerCase().normalize('NFKD').replace(/[\u0591-\u05C7]/g, '')
+          .replace(/[ךםןףץ]/g, c => FINALS[c]).replace(/[^\p{L}\p{N}]/gu, '');
+}
+function grams(t) {
+  const s = letters(t), out = new Set();
+  for (let i = 0; i + 3 <= s.length; i++) out.add(s.slice(i, i + 3));
+  return out;
+}
 function words(t) {
   return t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(w => w.length > 1);
 }
+function echoShare(t) {  // how much of t is made of pieces of what we just said
+  const g = grams(t);
+  if (!g.size) return 1;
+  let hit = 0; for (const x of g) if (spokenGrams.has(x)) hit++;
+  return hit / g.size;
+}
 // Is this recognized text just our own voice coming back through the speakers?
 function isEcho(t) {
-  if (STOP_WORDS.test(t.trim())) return false;    // "stop" always counts
+  if (STOP_WORDS.test(t.trim())) return false;     // "stop" always counts
   const ws = words(t);
-  if (ws.length === 0) return true;
-  if (ws.length < 2) return true;                  // a lone word is too weak to interrupt on
-  const hit = ws.filter(w => spokenWords.has(w)).length;
-  return hit / ws.length >= 0.5;
+  if (ws.length < 3) return true;                   // too little to interrupt a reply on
+  return echoShare(t) >= 0.3;                       // a real interruption shares almost nothing
 }
-function stripEcho(t) {
+function stripEcho(t) {  // drop the tail of our own reply glued before the user's words
   const parts = t.trim().split(/\s+/);
   let i = 0;
-  while (i < parts.length && words(parts[i]).every(w => spokenWords.has(w))) i++;
+  const ours = w => letters(w).length < 3 ? spokenText.includes(' ' + letters(w) + ' ') : echoShare(w) >= 0.67;
+  while (i < parts.length && ours(parts[i])) i++;
   return parts.slice(i).join(' ');
+}
+function resetEar() {  // throw away audio the recognizer buffered while we were talking
+  if (on && rec) { try { rec.abort(); } catch (e) {} }  // onend restarts it fresh
 }
 function cleanForSpeech(t) {
   return t.replace(/\*\*/g, '').replace(/^\s*[-*•]\s+/gm, '').replace(/https?:\/\/\S+/g, '')
@@ -132,16 +155,21 @@ function pickVoice(code) {
 function speak(text) {
   if (!window.speechSynthesis) return;
   if (on && (heard || interim || Date.now() - lastVoice < 800)) return;  // never talk over the user
-  spokenWords = new Set(words(text));
+  spokenGrams = grams(cleanForSpeech(text) + ' ' + text); bargedIn = false;
+  spokenText = ' ' + text.split(/\s+/).map(letters).join(' ') + ' ';
   const he = /[\u0590-\u05FF]/.test(text);
   const u = new SpeechSynthesisUtterance(cleanForSpeech(text));
   u.lang = he ? 'he-IL' : 'en-US';
   const voice = pickVoice(he ? 'he' : 'en'); if (voice) u.voice = voice;
   u.rate = 1.08;
-  u.onstart = () => { speaking = true; post('speaking', {on: true}); };
+  u.onstart = () => { speaking = true; post('speaking', {on: true}); resetEar(); };
   const done = () => {
     speaking = false; post('speaking', {on: false});
     echoUntil = Date.now() + 3000;  // the recognizer can deliver the tail of our own reply a moment later
+    if (!bargedIn) {  // the user didn't cut in: nothing heard during the reply is theirs
+      heard = ''; interim = ''; post('heard', {text: ''});
+      resetEar();
+    }
     lastActivity = Date.now();
   };
   u.onend = done; u.onerror = done;
