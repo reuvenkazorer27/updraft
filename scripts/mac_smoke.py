@@ -52,9 +52,45 @@ def main(out: Path) -> int:
     back = d.focus(te.id)
     print("focus_window back to", te.id, "->", back.process, back.title)
 
-    # the orb, its menu, and the agent cursor
+    # the hotkey tap: a key press that does not carry Updraft's tag counts as the user's
+    import Quartz
+
+    from updraft.desktop.mac import HotkeyHook
+
+    hits = []
+    hook = HotkeyHook(lambda: hits.append("stop"), lambda: hits.append("approve"), lambda: hits.append("mic"))
+    print("hotkey tap:", "on" if hook.start() else "OFF (no Accessibility)")
+    for down in (True, False):  # Option+Space, untagged, as if typed
+        ev = Quartz.CGEventCreateKeyboardEvent(None, 49, down)
+        Quartz.CGEventSetFlags(ev, Quartz.kCGEventFlagMaskAlternate)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+    for _ in range(2):  # Esc Esc
+        for down in (True, False):
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateKeyboardEvent(None, 53, down))
+    time.sleep(0.8)
+    print("hotkeys heard:", hits)
+
+    # the speech page in a hidden browser app window: it reports the voices it has
+    from updraft.ear_mac import MacEar, find_browser
     from updraft.gate import Gate
     from updraft.hub import Hub
+    from updraft.panel import Panel
+
+    hub = Hub("mock", log_dir=None)
+    panel = Panel(Gate(), hub).start()
+    print("speech browser:", find_browser())
+    ear = MacEar(panel.url + "ear", profile="smoke-ear")
+    if ear.start():
+        for _ in range(60):
+            if hub.voices:
+                break
+            time.sleep(0.5)
+        he = [v for v in hub.voices if "[he" in v]
+        print(f"speech page voices: {len(hub.voices)} ({len(he)} Hebrew: {he[:3]})")
+        d.capture(m.left, m.top, m.width, m.height).save(out / "6-after-ear.png")
+        ear.close()
+
+    # the orb, its menu, and the agent cursor
     from updraft.orb import Orb, system_scale, work_area
 
     h = Hub("mock", log_dir=None)
