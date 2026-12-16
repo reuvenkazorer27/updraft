@@ -240,6 +240,7 @@ class Orb:
         self.cur_t0 = 0.0
         self.cur_seen = 0.0
         self.menu_open = False
+        self.model_open = False  # the model list under the Model row
         self.menu_hover = None
         self.menu_rects: list = []
 
@@ -307,7 +308,7 @@ class Orb:
                 if msg == WM_MOUSEMOVE:
                     hv = self._menu_hit(cx, cy)
                     if hv != self.menu_hover:
-                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender", "acct")) else hv
+                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender", "acct", "mopt")) else hv
                         self._render_menu()
                     return 0
                 if msg == WM_LBUTTONUP:
@@ -381,6 +382,7 @@ class Orb:
     def _close_menu(self) -> None:
         self.menu_open = False
         self.menu_hover = None
+        self.model_open = False
         self.menu.hide()
 
     def _menu_items(self) -> list[tuple]:
@@ -400,6 +402,9 @@ class Orb:
         if h.on_brain_switch is not None:
             items.append(("brain", "", "", "spark"))
             items.append(("model", self.T("m_model"), "", "chip"))
+            if self.model_open:  # the list to choose from, like a dropdown, right under the row
+                for m in self._model_options():
+                    items.append((f"mopt:{m['id'] or ''}", m["name"], "", ""))
             items.append(("acct_head", "", "", ""))
             for kind in ("claude", "chatgpt", "gemini"):
                 items.append((f"acct:{kind}", "", "", "dot"))
@@ -462,8 +467,17 @@ class Orb:
         head = u(46)
         arow = u(32)  # account rows are compact
         hrow = u(24)
-        H = head + sum(sep if it[0] == "-" else (arow if it[0].startswith("acct:") else (hrow if it[0] == "acct_head" else row))
-                       for it in items) + pad
+        orow = u(30)  # model choices
+
+        def rh(key):
+            if key == "-":
+                return sep
+            if key.startswith("acct:"):
+                return arow
+            if key.startswith("mopt:"):
+                return orow
+            return hrow if key == "acct_head" else row
+        H = head + sum(rh(it[0]) for it in items) + pad
         # Drawn on a solid surface with blending (RGB + "RGBA" draw), so the hover row, text edges
         # and the frame mix into the panel colour. On a transparent image PIL replaces pixels
         # instead, which let the windows behind the menu show through. Only the corners are cut.
@@ -503,6 +517,21 @@ class Orb:
             if key.startswith("acct:"):
                 self._account_row(d, key, y, arow, W, u, rtl, mx, text, f_hint)
                 y += arow
+                continue
+            if key.startswith("mopt:"):
+                mid = key.split(":", 1)[1] or None
+                r0 = (u(40), y + u(1), W - u(12), y + orow - u(1)) if not rtl else (u(12), y + u(1), W - u(40), y + orow - u(1))
+                if self.menu_hover == key:
+                    d.rounded_rectangle(r0, radius=u(9), fill=(90, 43, 255, 70))
+                cyy = y + orow // 2
+                chosen = self.hub.brain_models.get(self.hub.brain_kind) == mid
+                text(mx(u(56)), cyy - u(9), label, _font(chosen, u(12.5)), (244, 243, 255, 255) if chosen else (190, 188, 225, 255))
+                if chosen:  # check mark at the far side
+                    cx_ = mx(W - u(26))
+                    d.line([(cx_ - u(6), cyy), (cx_ - u(2), cyy + u(4)), (cx_ + u(6), cyy - u(5))],
+                           fill=(140, 170, 255, 255), width=max(2, u(1.8)), joint="curve")
+                self.menu_rects.append((key, r0))
+                y += orow
                 continue
             if key == "acct_head":
                 text(mx(u(20)), y + u(6), self.T("a_head"), _font(True, u(10.5)), (130, 128, 180, 255))
@@ -569,17 +598,15 @@ class Orb:
                 label_m = self._model_label()
                 vis = get_display(label_m, base_dir="R") if _HEB.search(label_m) else label_m
                 tw = d.textlength(vis, font=f_hint)
-                bw, bh = tw + u(30), u(24)
+                bw, bh = tw + u(36), u(24)
                 bx = mx(W - u(16)) - (0 if rtl else bw)
                 d.rounded_rectangle((bx, cyy - bh // 2, bx + bw, cyy + bh // 2), radius=bh // 2, fill=SEG_OFF, outline=SEG_EDGE, width=S)
-                if rtl:  # arrow on the left, pointing left
-                    d.text((bx + u(20), cyy - u(8)), vis, font=f_hint, fill=(236, 234, 255, 255))
-                    ax = bx + u(14)
-                    d.polygon([(ax, cyy - u(4)), (ax - u(5), cyy), (ax, cyy + u(4))], fill=(170, 168, 210, 255))
-                else:
-                    d.text((bx + u(10), cyy - u(8)), vis, font=f_hint, fill=(236, 234, 255, 255))
-                    ax = bx + bw - u(14)
-                    d.polygon([(ax, cyy - u(4)), (ax + u(5), cyy), (ax, cyy + u(4))], fill=(170, 168, 210, 255))
+                ax = bx + u(13) if rtl else bx + bw - u(13)
+                d.text((bx + (u(22) if rtl else u(10)), cyy - u(8)), vis, font=f_hint, fill=(236, 234, 255, 255))
+                if self.model_open:  # open: points up
+                    d.polygon([(ax - u(4), cyy + u(2)), (ax, cyy - u(3)), (ax + u(4), cyy + u(2))], fill=(170, 168, 210, 255))
+                else:  # closed: points down, like a dropdown
+                    d.polygon([(ax - u(4), cyy - u(2)), (ax, cyy + u(3)), (ax + u(4), cyy - u(2))], fill=(170, 168, 210, 255))
             elif key in ("auto", "voice", "hold"):
                 on = {"auto": self.gate.autopilot, "voice": self.hub.voice, "hold": self.hub.hold_to_talk}[key]
                 tw_, th_ = u(36), u(20)
@@ -766,6 +793,14 @@ class Orb:
             img.putalpha(img.getchannel("A").point(lambda v: int(v * alpha)))
         return img, cx - hx / S, cy - hy / S
 
+    def _model_options(self) -> list[dict]:
+        """What the active brain's CLI offers this account, after a "default" entry (the CLI's own choice)."""
+        h = self.hub
+        kind = h.brain_kind
+        used = h.model_in_use.get(kind)
+        default = self.T("a_default") + (f" · {_short_model(used)}" if used and not h.brain_models.get(kind) else "")
+        return [{"id": None, "name": default}] + list((h.accounts.get(kind) or {}).get("models") or [])
+
     def _model_label(self) -> str:
         """The model the active brain uses: the one picked, else the CLI's default (named when known)."""
         h = self.hub
@@ -844,15 +879,18 @@ class Orb:
             h.bump()
             self._render_menu()
             return
-        if key == "model":
-            kind = h.brain_kind
-            opts = [None] + [m["id"] for m in (h.accounts.get(kind) or {}).get("models") or []]
-            cur = h.brain_models.get(kind)
-            nxt = opts[(opts.index(cur) + 1) % len(opts)] if cur in opts else opts[min(1, len(opts) - 1)]
-            h.brain_models[kind] = nxt
-            self._save_pos()
-            if h.on_brain_switch is not None:
-                h.on_brain_switch(kind)  # restart the same brain with the new model
+        if key == "model":  # open or close the list of models
+            self.model_open = not self.model_open
+            self._render_menu()
+            return
+        if key.startswith("mopt:"):
+            kind, mid = h.brain_kind, key.split(":", 1)[1] or None
+            self.model_open = False
+            if h.brain_models.get(kind) != mid:
+                h.brain_models[kind] = mid
+                self._save_pos()
+                if h.on_brain_switch is not None:
+                    h.on_brain_switch(kind)  # restart the same brain with the chosen model
             h.bump()
             self._render_menu()
             return

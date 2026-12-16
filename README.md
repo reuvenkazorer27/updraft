@@ -113,7 +113,7 @@ Updraft works the same with three assistants. Pick one in the orb's menu (the âœ
 
 Under the switch, the menu shows:
 
-- **Model:** the model the brain uses. Click it to go to the next one. The list is what each CLI offers your account: Opus, Sonnet and Haiku for Claude, your ChatGPT plan's models for Codex, and the models `agy models` lists for Gemini. The choice is kept per brain.
+- **Model:** the model the brain uses. Click it to open the list and pick one (a check marks the current one). The list is what each CLI offers your account: Opus, Sonnet and Haiku for Claude, your ChatGPT plan's models for Codex, and the models `agy models` lists for Gemini. The choice is kept per brain.
 - **Accounts, usage left:** each subscription, whether it is signed in, its plan, and how much is left of its limits (for example 60% of the 5-hour window and 89% of the week for Claude). A signed-out one has a **Sign in** button that opens that CLI's own sign-in in a terminal window; you sign in there yourself. Nothing here uses up a request: Claude reports its limits with each answer, Codex and Antigravity have their own usage commands.
 
 Every brain gets the same Updraft tools, instructions and safety gate, and nothing else:
