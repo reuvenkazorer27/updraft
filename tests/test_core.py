@@ -553,3 +553,24 @@ def test_lexicon_user_terms_file(tmp_path):
     assert lexicon.load_user_terms(f) == 1
     assert lexicon.normalize("תפתח את הסיילספורס") == "תפתח את ה-Salesforce"
     lexicon.TERMS.pop("סיילספורס", None)
+
+
+def test_hold_to_talk_keys():
+    from updraft.desktop.windows import HotkeyHook
+    calls = []
+    hold = {"on": True}
+    hk = HotkeyHook(None, None, on_mic=lambda: calls.append("toggle"), on_mic_down=lambda: calls.append("down"),
+                    on_mic_up=lambda: calls.append("up"), hold=lambda: hold["on"])
+    hk.mic_down(); hk.mic_down(); hk.mic_down()   # key repeat while held
+    assert calls == ["down"]
+    assert hk.key_up(0x41) is False and calls == ["down"]  # another key coming up changes nothing
+    assert hk.key_up(0x20) is True and calls == ["down", "up"]  # letting go of Space sends; it is swallowed
+    hk.mic_down(); assert hk.key_up(0xA2) is False and calls[-1] == "up"  # letting go of Ctrl ends it too
+    hold["on"] = False
+    hk.mic_down(); assert calls[-1] == "toggle"  # normal mode: Ctrl+Space toggles as before
+    assert hk.key_up(0x20) is False
+
+
+def test_hold_to_talk_is_off_by_default():
+    _d, _g, h, _s = make()
+    assert h.hold_to_talk is False

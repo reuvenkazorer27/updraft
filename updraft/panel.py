@@ -151,6 +151,9 @@ class Panel:
                             panel.hub.on_interrupt()
                         panel.hub.event("stop", "■ עצירה / STOP pressed")
                         panel.hub.set_status("■ נעצר / STOPPED", working=False)
+                    elif r == "/api/hold":
+                        panel.hub.hold_to_talk = bool(body.get("on"))
+                        panel.hub.bump()
                     elif r == "/api/voice":
                         panel.hub.voice = bool(body.get("on"))
                     elif r == "/api/speaking":
@@ -238,6 +241,7 @@ class Panel:
             "live": h.on_utterance is not None,
             "lang": h.lang,
             "voice": h.voice,
+            "hold": h.hold_to_talk,
             "speaking": h.speaking,
             "listening": h.listening,
             "heard": h.heard,

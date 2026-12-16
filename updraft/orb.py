@@ -103,12 +103,14 @@ UV, BLUE, CYAN, VIO, HOT = (90, 43, 255), (47, 107, 255), (20, 196, 255), (122, 
 TEXT = {
     "he": {"listening": "מקשיב…", "speak": "דברו, אני מקשיב", "pause": "שולח כשתסיימו לדבר · לחיצה שולחת עכשיו", "thinking": "עובד",
            "need": "צריך את האישור שלך", "hold": "החזיקו את הכדור לאישור · קליק ימני לביטול",
-           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול",
+           "stopped": "נעצר", "m_talk": "דברו", "m_stoplisten": "הפסיקו להקשיב", "m_auto": "טייס אוטומטי", "m_voice": "תשובות בקול", "m_hold": "דיבור בהחזקה", "m_holdtalk": "החזיקו ודברו",
+           "hello_hold": "היי! החזיקו Ctrl+Space ודברו",
            "m_lang": "English", "m_room": "חדר בקרה וכתיבת משימה", "m_stop": "עצור הכל (Esc Esc)", "m_cancel": "ביטול הבקשה",
            "m_quit": "יציאה מ-Updraft", "hello": "היי! לחצו עליי או Ctrl+Space ודברו"},
     "en": {"listening": "Listening…", "speak": "Go ahead, I'm listening", "pause": "Sends when you finish · click to send now", "thinking": "Working",
            "need": "Needs your OK", "hold": "Hold the orb to approve · right-click to cancel",
-           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies",
+           "stopped": "Stopped", "m_talk": "Talk", "m_stoplisten": "Stop listening", "m_auto": "Autopilot", "m_voice": "Spoken replies", "m_hold": "Hold to talk", "m_holdtalk": "Hold and talk",
+           "hello_hold": "Hi! Hold Ctrl+Space and talk",
            "m_lang": "עברית", "m_room": "Control room & typing", "m_stop": "Stop everything (Esc Esc)", "m_cancel": "Cancel request",
            "m_quit": "Quit Updraft", "hello": "Hi! Click me or press Ctrl+Space and talk"},
 }
@@ -195,6 +197,10 @@ class Orb:
         self._bubble_sig = None
         self._cache: dict = {}
         self._prefs = HOME / "orb.json"
+        try:  # hold-to-talk is remembered between runs
+            self.hub.hold_to_talk = bool(json.loads(self._prefs.read_text(encoding="utf-8")).get("hold", False))
+        except Exception:
+            pass
         # the agent cursor: where Updraft is about to act (set from the session thread)
         self.cur_target: tuple | None = None   # (x, y, label, danger, t_set, glide_s)
         self.cur_trail: list = []
@@ -247,7 +253,8 @@ class Orb:
 
     def _save_pos(self) -> None:
         try:
-            self._prefs.write_text(json.dumps({"x": self.x, "y": self.y}), encoding="utf-8")
+            self._prefs.write_text(json.dumps({"x": self.x, "y": self.y, "hold": bool(self.hub.hold_to_talk)}),
+                                   encoding="utf-8")
         except OSError:
             pass
 
@@ -344,13 +351,15 @@ class Orb:
 
     def _menu_items(self) -> list[tuple]:
         h = self.hub
-        items = [("talk", self.T("m_stoplisten") if h.listening else self.T("m_talk"), "Ctrl Space", "mic")]
+        talk = self.T("m_stoplisten") if h.listening else self.T("m_holdtalk" if h.hold_to_talk else "m_talk")
+        items = [("talk", talk, "Ctrl Space", "mic")]
         if h.pending is not None:
             items.append(("cancel", self.T("m_cancel"), "", "x"))
         items.append(("stop", self.T("m_stop").split(" (")[0], "Esc Esc", "stop"))
         items.append(("-",))
         items.append(("auto", self.T("m_auto"), "", "bolt"))
         items.append(("voice", self.T("m_voice"), "", "speaker"))
+        items.append(("hold", self.T("m_hold"), "", "mic"))
         items.append(("lang", "", "", "globe"))
         items.append(("room", self.T("m_room"), "", "window"))
         items.append(("-",))
@@ -455,8 +464,8 @@ class Orb:
                 y += row
                 continue
             text(mx(u(46)), cyy - u(10), label, f_item, col)
-            if key in ("auto", "voice"):
-                on = self.gate.autopilot if key == "auto" else self.hub.voice
+            if key in ("auto", "voice", "hold"):
+                on = {"auto": self.gate.autopilot, "voice": self.hub.voice, "hold": self.hub.hold_to_talk}[key]
                 tw_, th_ = u(36), u(20)
                 tx = mx(W - u(16)) - (0 if rtl else tw_)
                 d.rounded_rectangle((tx, cyy - th_ // 2, tx + tw_, cyy + th_ // 2), radius=th_ // 2,
@@ -654,6 +663,15 @@ class Orb:
             return
         if key == "voice":
             h.voice = not h.voice
+            h.bump()
+            self._render_menu()
+            return
+        if key == "hold":
+            h.hold_to_talk = not h.hold_to_talk
+            if h.hold_to_talk:
+                h.listening = False  # from now on the mic opens only while the keys are held
+            self._save_pos()
+            h.event("policy", "hold Ctrl+Space to talk" if h.hold_to_talk else "click or Ctrl+Space to talk")
             h.bump()
             self._render_menu()
             return
@@ -872,7 +890,7 @@ class Orb:
         if state == "alert" and h.brain == "error" and last and last["t"] > self.dismissed_t:
             return ("alert", "", last["text"], [], "")
         if now < self.hello_until:
-            return ("hello", "", self.T("hello"), [], "")
+            return ("hello", "", self.T("hello_hold" if self.hub.hold_to_talk else "hello"), [], "")
         return None
 
     def _update_bubble(self, now: float) -> None:

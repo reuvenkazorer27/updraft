@@ -48,6 +48,7 @@ class Hub:
         self.speaking = False                       # the speech page is talking right now
         self.mic_toggle = 0
         self.listening = False                      # the orb / hotkey turned the mic on
+        self.hold_to_talk = False                   # listen only while Ctrl+Space is held
         self.heard = ""                             # live transcript while listening
         self.level = 0.0                            # mic level 0..1 for the orb's ring
         self.quit = False                         # bumped by the global hotkey

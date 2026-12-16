@@ -150,6 +150,15 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
                 hub.heard = ""
             hub.bump()
 
+        def on_mic_down():  # hold-to-talk: Ctrl+Space went down
+            hub.listening = True
+            gate.resume()
+            hub.bump()
+
+        def on_mic_up():  # ...and came up: the speech page sends what it heard
+            hub.listening = False
+            hub.bump()
+
         def on_physical(kind, x=0, y=0):
             # you touched the mouse or keyboard while Updraft was acting: you win
             if not session.executing:
@@ -159,7 +168,10 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
             gate.stop()
             hub.event("stop", "✋ עצרתי, לקחת שליטה / paused: you took over")
 
-        HotkeyHook(on_stop, on_approve, on_mic if surface == "orb" else None, on_physical).start()
+        live = surface == "orb"
+        HotkeyHook(on_stop, on_approve, on_mic if live else None, on_physical,
+                   on_mic_down=on_mic_down if live else None, on_mic_up=on_mic_up if live else None,
+                   hold=lambda: hub.hold_to_talk).start()
     if open_panel:
         webbrowser.open(panel.url)
     return session, panel, ui
