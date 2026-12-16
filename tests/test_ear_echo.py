@@ -59,3 +59,26 @@ def test_real_interruption_still_gets_through():
 def test_echo_glued_before_the_users_words_is_stripped():
     [(_, rest)] = run_node([(REPLY_HE, "שווה 444 תפתח לי את הוואטסאפ")])
     assert rest == "תפתח לי את הוואטסאפ"
+
+
+def test_voice_choice_finds_hebrew_spelled_voice_names():
+    """Edge names its Hebrew voices in Hebrew ("Microsoft אברי Online"). Recorded from a real Edge."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    html = EAR.read_text(encoding="utf-8")
+    block = html[html.index("const VOICE_NAMES"):html.index("// Tell Updraft which voices")]
+    voices = [("Microsoft Asaf - Hebrew (Israel)", "he-IL"),
+              ("Microsoft הילה Online (Natural) - Hebrew (Israel)", "he-IL"),
+              ("Microsoft אברי Online (Natural) - Hebrew (Israel)", "he-IL"),
+              ("Microsoft Zira - English (United States)", "en-US"),
+              ("Microsoft Aria Online (Natural) - English (United States)", "en-US"),
+              ("Microsoft Guy Online (Natural) - English (United States)", "en-US")]
+    js = ("const speechSynthesis = {getVoices: () => " + json.dumps([{"name": n, "lang": l} for n, l in voices],
+                                                                   ensure_ascii=False) + "};\n" + block +
+          "\nconsole.log(JSON.stringify([['he','male'],['he','female'],['en','male'],['en','female']]"
+          ".map(([c, g]) => pickVoice(c, g).name)));")
+    out = subprocess.run([node, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert out.returncode == 0, out.stderr
+    he_m, he_f, en_m, en_f = json.loads(out.stdout)
+    assert "אברי" in he_m and "הילה" in he_f and "Guy" in en_m and "Aria" in en_f

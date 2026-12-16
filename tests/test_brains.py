@@ -115,3 +115,80 @@ def test_brain_host_switch_keeps_routing_and_notes(monkeypatch):
     assert h.brain_kind == "chatgpt" and h.on_utterance is route  # the router survives the switch
     assert host.brain.local_notes == ["scrolled"] and host.brain.memory_block == "\nRULE"
     assert "ChatGPT" in h.says[-1]["text"]
+
+
+def test_account_windows_from_each_cli():
+    from updraft.accounts import claude_windows, window_label
+
+    assert [window_label(m) for m in (300, 10080, 43200)] == ["5h", "week", "month"]
+    wins = claude_windows({"unifiedWindows": {"five_hour": {"utilization": 0.4, "resetsAt": 1},
+                                              "seven_day": {"utilization": 0.11, "resetsAt": 2}}})
+    assert wins == [{"label": "5h", "used": 40, "resets": 1}, {"label": "week", "used": 11, "resets": 2}]
+
+
+def test_claude_stream_updates_its_usage():
+    h = hub()
+    b = ClaudeBrain(h, URL)
+    b._handle({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+        "five_hour": {"utilization": 0.9}, "seven_day": {"utilization": 0.2}}}})
+    assert h.accounts["claude"]["signed_in"] is True
+    assert [w["used"] for w in h.accounts["claude"]["windows"]] == [90, 20]
+
+
+def test_agy_usage_json_is_read(monkeypatch):
+    from updraft import accounts
+
+    out = json.dumps({"command": {"data": {"groups": [{"buckets": [
+        {"window": "weekly", "remaining_fraction": 0.8, "reset_time": "2026-12-23T19:51:13Z"}]}]}}})
+    calls = iter([(0, "Signed in as someone (Google OAuth)."), (0, out)])
+    monkeypatch.setattr(accounts, "_run", lambda cmd, timeout=30: next(calls))
+    info = {}
+    accounts._agy("agy.exe", info)
+    assert info["signed_in"] is True and info["windows"] == [{"label": "week", "used": 20, "resets": "2026-12-23T19:51:13Z"}]
+
+
+def test_signed_out_account_opens_its_own_login(monkeypatch):
+    from updraft import accounts
+
+    opened = []
+    monkeypatch.setattr(accounts, "_exe", lambda kind: "codex.exe")
+    monkeypatch.setattr(accounts.subprocess, "Popen", lambda args, **kw: opened.append(args))
+    h = hub()
+    h.accounts["chatgpt"] = {"signed_in": False, "checked": 123}
+    assert "ChatGPT" in accounts.open_login(h, "chatgpt")
+    assert "login" in " ".join(map(str, opened[0])) and "codex.exe" in " ".join(map(str, opened[0]))
+    assert h.accounts["chatgpt"]["checked"] == 0  # checked again on the next menu open
+
+
+def test_model_choice_is_used_when_the_brain_starts(monkeypatch):
+    h = hub()
+    got = []
+    monkeypatch.setattr(CodexBrain, "start", lambda self: got.append(self.model) or True)
+    monkeypatch.setattr(ClaudeBrain, "start", lambda self: got.append(self.model) or True)
+    monkeypatch.setattr(ClaudeBrain, "close", lambda self: None)
+    host = BrainHost(h, URL, "claude", model="sonnet")
+    host.start()
+    h.brain_models["chatgpt"] = "gpt-6.2-sol"
+    host.start("chatgpt", announce=True)
+    assert got == ["sonnet", "gpt-6.2-sol"]
+    assert "gpt-6.2-sol" in h.says[-1]["text"]
+
+
+def test_short_model_names():
+    from updraft.orb import _short_model
+
+    assert _short_model("claude-opus-5-5") == "Opus 5.5"
+    assert _short_model("gemini-4-hydrogen-low") == "Hydrogen low"
+    assert _short_model("gpt-6.3-astra") == "gpt-6.3-astra"
+
+
+def test_codex_models_come_from_the_accounts_own_list(tmp_path):
+    from updraft.accounts import codex_models
+
+    (tmp_path / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "gpt-reserve", "display_name": "GPT-Reserve", "visibility": "hide", "priority": 1},
+        {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "visibility": "list", "priority": 4},
+        {"slug": "gpt-6-luna", "display_name": "GPT-6-Luna", "visibility": "list", "priority": 2}]}), encoding="utf-8")
+    assert codex_models(str(tmp_path)) == [{"id": "gpt-6-luna", "name": "GPT-6-Luna"},
+                                           {"id": "gpt-5.6-luna", "name": "GPT-5.6-Luna"}]
+    assert codex_models(str(tmp_path / "missing")) == []

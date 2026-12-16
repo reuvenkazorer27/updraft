@@ -140,6 +140,12 @@ class Panel:
                         text = str(body.get("text", "")).strip()[:6000]
                         if text:
                             panel.gate.resume()  # a new instruction from the user lifts an earlier STOP
+                            if panel.gate.pending is not None:
+                                # A step was waiting for approval and the brain is blocked on it, so the new
+                                # words would sit unheard. Saying something new means "not that": cancel it.
+                                panel.gate.deny()
+                                panel.hub.pending = None
+                                panel.hub.event("policy", "בוטל כי ביקשת משהו חדש / cancelled: you asked for something new")
                             if panel.hub.on_utterance:
                                 panel.hub.on_utterance(text)
                             else:
@@ -156,6 +162,13 @@ class Panel:
                         panel.hub.bump()
                     elif r == "/api/voice":
                         panel.hub.voice = bool(body.get("on"))
+                    elif r == "/api/voices":
+                        if body.get("names"):
+                            panel.hub.voices = [str(n)[:80] for n in body["names"]][:200]
+                            he = [n for n in panel.hub.voices if "[he" in n]
+                            panel.hub.event("voices", f"Hebrew: {'; '.join(he) or 'none'} | {len(panel.hub.voices) - len(he)} English")
+                        if body.get("used"):
+                            panel.hub.event("voice", f"{str(body['used'])[:80]} ({body.get('gender')})")
                     elif r == "/api/speaking":
                         panel.hub.speaking = bool(body.get("on"))
                     elif r == "/api/autopilot":
