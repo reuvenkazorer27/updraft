@@ -15,10 +15,10 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 import webbrowser
-from ctypes import wintypes
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
@@ -32,68 +32,75 @@ except Exception:  # pragma: no cover
     def get_display(s, **_):
         return s
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+IS_MAC = sys.platform == "darwin"
+MIC_KEY = "Option+Space" if IS_MAC else "Ctrl+Space"  # on a Mac Ctrl+Space switches the keyboard language
+UPDRAFT_TAG = 0x5C1D  # marks input Updraft injected (Windows extra info, macOS event user data)
 
-LRESULT = ctypes.c_ssize_t
-WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+if sys.platform == "win32":
+    from ctypes import wintypes
 
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
-class WNDCLASSEXW(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
-                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
-                ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
-                ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON)]
-
-
-class BLENDFUNCTION(ctypes.Structure):
-    _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
-                ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
 
-class BITMAPINFOHEADER(ctypes.Structure):
-    _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
-                ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
-                ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
-                ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+    class WNDCLASSEXW(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", WNDPROC),
+                    ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+                    ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+                    ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR), ("hIconSm", wintypes.HICON)]
 
 
-user32.DefWindowProcW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
-user32.DefWindowProcW.restype = LRESULT
-user32.CreateWindowExW.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
-                                   ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
-                                   wintypes.HINSTANCE, wintypes.LPVOID)
-user32.CreateWindowExW.restype = wintypes.HWND
-user32.RegisterClassExW.argtypes = (ctypes.POINTER(WNDCLASSEXW),)
-user32.UpdateLayeredWindow.argtypes = (wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT),
-                                       ctypes.POINTER(wintypes.SIZE), wintypes.HDC, ctypes.POINTER(wintypes.POINT),
-                                       wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD)
-user32.GetMessageExtraInfo.restype = LRESULT
-user32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, wintypes.LPVOID)
-user32.TrackPopupMenu.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                  wintypes.HWND, wintypes.LPVOID)
-user32.AppendMenuW.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR)
-user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, wintypes.LPVOID)
-user32.LoadCursorW.restype = wintypes.HANDLE
-gdi32.CreateDIBSection.argtypes = (wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
-                                   wintypes.HANDLE, wintypes.DWORD)
-gdi32.CreateDIBSection.restype = wintypes.HBITMAP
-gdi32.SelectObject.argtypes = (wintypes.HDC, wintypes.HGDIOBJ)
-gdi32.SelectObject.restype = wintypes.HGDIOBJ
-gdi32.DeleteObject.argtypes = (wintypes.HGDIOBJ,)
-gdi32.CreateCompatibleDC.restype = wintypes.HDC
-gdi32.DeleteDC.argtypes = (wintypes.HDC,)
+    class BLENDFUNCTION(ctypes.Structure):
+        _fields_ = [("BlendOp", ctypes.c_ubyte), ("BlendFlags", ctypes.c_ubyte),
+                    ("SourceConstantAlpha", ctypes.c_ubyte), ("AlphaFormat", ctypes.c_ubyte)]
 
-WS_POPUP = 0x80000000
-WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x8, 0x80, 0x08000000
-WM_DESTROY, WM_TIMER, WM_MOUSEMOVE = 0x0002, 0x0113, 0x0200
-WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR, WM_MOUSEACTIVATE = 0x0201, 0x0202, 0x0205, 0x0020, 0x0021
-MA_NOACTIVATE = 3
-HWND_TOPMOST = wintypes.HWND(-1)
-SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
-ULW_ALPHA = 2
-UPDRAFT_TAG = 0x5C1D
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
+                    ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
+
+
+    user32.DefWindowProcW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+    user32.DefWindowProcW.restype = LRESULT
+    user32.CreateWindowExW.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
+                                       wintypes.HINSTANCE, wintypes.LPVOID)
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.RegisterClassExW.argtypes = (ctypes.POINTER(WNDCLASSEXW),)
+    user32.UpdateLayeredWindow.argtypes = (wintypes.HWND, wintypes.HDC, ctypes.POINTER(wintypes.POINT),
+                                           ctypes.POINTER(wintypes.SIZE), wintypes.HDC, ctypes.POINTER(wintypes.POINT),
+                                           wintypes.COLORREF, ctypes.POINTER(BLENDFUNCTION), wintypes.DWORD)
+    user32.GetMessageExtraInfo.restype = LRESULT
+    user32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, wintypes.LPVOID)
+    user32.TrackPopupMenu.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                      wintypes.HWND, wintypes.LPVOID)
+    user32.AppendMenuW.argtypes = (wintypes.HMENU, wintypes.UINT, ctypes.c_size_t, wintypes.LPCWSTR)
+    user32.LoadCursorW.argtypes = (wintypes.HINSTANCE, wintypes.LPVOID)
+    user32.LoadCursorW.restype = wintypes.HANDLE
+    gdi32.CreateDIBSection.argtypes = (wintypes.HDC, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p),
+                                       wintypes.HANDLE, wintypes.DWORD)
+    gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = (wintypes.HDC, wintypes.HGDIOBJ)
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = (wintypes.HGDIOBJ,)
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.DeleteDC.argtypes = (wintypes.HDC,)
+
+    WS_POPUP = 0x80000000
+    WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80000, 0x8, 0x80, 0x08000000
+    WM_DESTROY, WM_TIMER, WM_MOUSEMOVE = 0x0002, 0x0113, 0x0200
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP, WM_SETCURSOR, WM_MOUSEACTIVATE = 0x0201, 0x0202, 0x0205, 0x0020, 0x0021
+    MA_NOACTIVATE = 3
+    HWND_TOPMOST = wintypes.HWND(-1)
+    SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE, SWP_SHOWWINDOW = 0x1, 0x2, 0x10, 0x40
+    ULW_ALPHA = 2
+
 
 # palette (matches the control room)
 INK = (11, 9, 32)
@@ -121,13 +128,28 @@ TEXT = {
 _HEB = re.compile(r"[\u0590-\u05FF]")
 
 
+_FONT_CACHE: dict = {}
+
+
+def _font_paths(bold: bool) -> list[Path]:
+    if IS_MAC:  # Arial ships with macOS and has Hebrew
+        sup = Path("/System/Library/Fonts/Supplemental")
+        return [sup / ("Arial Bold.ttf" if bold else "Arial.ttf"), Path("/Library/Fonts") / ("Arial Bold.ttf" if bold else "Arial.ttf"),
+                Path("/System/Library/Fonts/Helvetica.ttc")]
+    fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    return [fonts / n for n in (("segoeuib.ttf", "seguisb.ttf") if bold else ("segoeui.ttf",))]
+
+
 def _font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
-    windir = os.environ.get("WINDIR", r"C:\Windows")
-    for name in (("segoeuib.ttf", "seguisb.ttf") if bold else ("segoeui.ttf",)):
-        p = Path(windir) / "Fonts" / name
-        if p.is_file():
-            return ImageFont.truetype(str(p), size)
-    return ImageFont.load_default()
+    key = (bold, size)
+    if key not in _FONT_CACHE:
+        f = None
+        for p in _font_paths(bold):
+            if p.is_file():
+                f = ImageFont.truetype(str(p), size)
+                break
+        _FONT_CACHE[key] = f or ImageFont.load_default()
+    return _FONT_CACHE[key]
 
 
 def _premul_bgra(img: Image.Image) -> bytes:
@@ -246,7 +268,40 @@ class Orb:
 
     # ------------------------------------------------------------------ setup
     def start(self) -> None:
+        if IS_MAC:
+            return  # AppKit needs the main thread: `updraft live` calls run_main() there
         self.thread.start()
+
+    def run_main(self, until) -> None:
+        """macOS: create the windows and run the app loop on this (the main) thread until until() is true."""
+        from .orb_mac import run
+
+        run(self, until)
+
+    # platform bits the shared input code needs
+    def _cursor_pos(self) -> tuple[int, int]:
+        if IS_MAC:
+            from .desktop.mac import cursor_px
+            return cursor_px()
+        pt = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
+    def _release_capture(self) -> None:
+        if not IS_MAC:
+            user32.ReleaseCapture()
+
+    def _buttons_down(self) -> bool:
+        if IS_MAC:
+            import AppKit
+            return AppKit.NSEvent.pressedMouseButtons() != 0
+        return any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x01, 0x02))
+
+    def _esc_down(self) -> bool:
+        if IS_MAC:
+            import Quartz
+            return bool(Quartz.CGEventSourceKeyState(Quartz.kCGEventSourceStateCombinedSessionState, 53))
+        return bool(user32.GetAsyncKeyState(0x1B) & 0x8000)
 
     def _run(self) -> None:
         self._proc = WNDPROC(self._wndproc)
@@ -291,7 +346,8 @@ class Orb:
             pass
 
     def T(self, key: str) -> str:
-        return TEXT.get(self.hub.lang, TEXT["en"])[key]
+        t = TEXT.get(self.hub.lang, TEXT["en"])[key]
+        return t.replace("Ctrl+Space", MIC_KEY) if IS_MAC else t
 
     # ------------------------------------------------------------------ input
     def _wndproc(self, hwnd, msg, wparam, lparam):
@@ -303,55 +359,20 @@ class Orb:
                 return MA_NOACTIVATE
             if msg in (WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONUP) and (user32.GetMessageExtraInfo() & 0xFFFF) == UPDRAFT_TAG:
                 return 0  # our own injected input: the agent never presses its own button
-            if hwnd == self.menu.hwnd:
-                cx, cy = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
-                if msg == WM_MOUSEMOVE:
-                    hv = self._menu_hit(cx, cy)
-                    if hv != self.menu_hover:
-                        self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender", "acct", "mopt")) else hv
-                        self._render_menu()
-                    return 0
-                if msg == WM_LBUTTONUP:
-                    self._menu_click(self._menu_hit(cx, cy))
-                    return 0
-                if msg == WM_LBUTTONDOWN:
-                    return 0
+            layer = next((l for l in (self.orb, self.bubble, self.menu) if l.hwnd == hwnd), None)
+            lx, ly = ctypes.c_short(lparam & 0xFFFF).value, ctypes.c_short((lparam >> 16) & 0xFFFF).value
+            if msg == WM_MOUSEMOVE:
+                self.on_move(layer, lx, ly)
+                return 0
             if msg == WM_LBUTTONDOWN:
-                if self.menu_open:
-                    self._close_menu()
-                if hwnd == self.bubble.hwnd:
-                    self.dismissed_t = time.time()
-                    self.answer_until = 0
-                    self.hello_until = 0
-                    return 0
-                pt = wintypes.POINT()
-                user32.GetCursorPos(ctypes.byref(pt))
-                self.press = (time.monotonic(), (pt.x, pt.y), (self.x, self.y))
-                self.dragging = False
-                if self.hub.pending is not None:
-                    self.hold_from = time.monotonic()
-                user32.SetCapture(hwnd)
+                if self.on_press(layer, lx, ly):
+                    user32.SetCapture(hwnd)
                 return 0
-            if msg == WM_MOUSEMOVE and self.press:
-                pt = wintypes.POINT()
-                user32.GetCursorPos(ctypes.byref(pt))
-                dx, dy = pt.x - self.press[1][0], pt.y - self.press[1][1]
-                if self.dragging or abs(dx) + abs(dy) > 6 * self.k:
-                    self.dragging = True
-                    self.hold_from = None
-                    self.x, self.y = self.press[2][0] + dx, self.press[2][1] + dy
+            if msg == WM_LBUTTONUP:
+                self.on_release(layer, lx, ly)
                 return 0
-            if msg == WM_LBUTTONUP and self.press:
-                user32.ReleaseCapture()
-                was_drag, held = self.dragging, self.hold_from
-                self.press, self.dragging, self.hold_from = None, False, None
-                if was_drag:
-                    self._save_pos()
-                elif held is None:
-                    self._toggle_listen()
-                return 0
-            if msg == WM_RBUTTONUP and hwnd == self.orb.hwnd:
-                self._menu()
+            if msg == WM_RBUTTONUP:
+                self.on_right(layer)
                 return 0
             if msg == WM_DESTROY:
                 user32.PostQuitMessage(0)
@@ -359,6 +380,57 @@ class Orb:
         except Exception:
             pass
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    # Input, the same on every platform. Coordinates lx, ly are pixels inside the layer.
+    def on_move(self, layer, lx: int, ly: int) -> None:
+        if layer is self.menu:
+            hv = self._menu_hit(lx, ly)
+            if hv != self.menu_hover:
+                self.menu_hover = hv.split(":")[0] if hv and not hv.startswith(("lang", "brain", "vgender", "acct", "mopt")) else hv
+                self._render_menu()
+            return
+        if self.press:
+            gx, gy = self._cursor_pos()
+            dx, dy = gx - self.press[1][0], gy - self.press[1][1]
+            if self.dragging or abs(dx) + abs(dy) > 6 * self.k:
+                self.dragging = True
+                self.hold_from = None
+                self.x, self.y = self.press[2][0] + dx, self.press[2][1] + dy
+
+    def on_press(self, layer, lx: int, ly: int) -> bool:
+        """True = the orb was pressed (the window should capture the mouse)."""
+        if layer is self.menu:
+            return False
+        if self.menu_open:
+            self._close_menu()
+        if layer is self.bubble:
+            self.dismissed_t = time.time()
+            self.answer_until = 0
+            self.hello_until = 0
+            return False
+        self.press = (time.monotonic(), self._cursor_pos(), (self.x, self.y))
+        self.dragging = False
+        if self.hub.pending is not None:
+            self.hold_from = time.monotonic()
+        return True
+
+    def on_release(self, layer, lx: int, ly: int) -> None:
+        if layer is self.menu:
+            self._menu_click(self._menu_hit(lx, ly))
+            return
+        if not self.press:
+            return
+        self._release_capture()
+        was_drag, held = self.dragging, self.hold_from
+        self.press, self.dragging, self.hold_from = None, False, None
+        if was_drag:
+            self._save_pos()
+        elif held is None:
+            self._toggle_listen()
+
+    def on_right(self, layer) -> None:
+        if layer is self.orb:
+            self._menu()
 
     def _toggle_listen(self) -> None:
         self.hello_until = 0
@@ -388,7 +460,7 @@ class Orb:
     def _menu_items(self) -> list[tuple]:
         h = self.hub
         talk = self.T("m_stoplisten") if h.listening else self.T("m_holdtalk" if h.hold_to_talk else "m_talk")
-        items = [("talk", talk, "Ctrl Space", "mic")]
+        items = [("talk", talk, MIC_KEY.replace("+", " "), "mic")]
         if h.pending is not None:
             items.append(("cancel", self.T("m_cancel"), "", "x"))
         items.append(("stop", self.T("m_stop").split(" (")[0], "Esc Esc", "stop"))
@@ -926,7 +998,7 @@ class Orb:
             if h.hold_to_talk:
                 h.listening = False  # from now on the mic opens only while the keys are held
             self._save_pos()
-            h.event("policy", "hold Ctrl+Space to talk" if h.hold_to_talk else "click or Ctrl+Space to talk")
+            h.event("policy", f"hold {MIC_KEY} to talk" if h.hold_to_talk else f"click or {MIC_KEY} to talk")
             h.bump()
             self._render_menu()
             return
@@ -987,23 +1059,21 @@ class Orb:
             if now - self.hold_from >= need:
                 self.hold_from = None
                 self.press = None
-                user32.ReleaseCapture()
+                self._release_capture()
                 try:
                     self.gate.authorize(confirm_irreversible=True)
                     h.event("approve", "✓ approved on the orb")
                 except GateError as e:
                     h.event("error", str(e))
         if self.menu_open:
-            pressed = any(user32.GetAsyncKeyState(v) & 0x8000 for v in (0x01, 0x02))
-            if user32.GetAsyncKeyState(0x1B) & 0x8000:
+            if self._esc_down():
                 self._close_menu()
-            elif pressed:
-                pt = wintypes.POINT()
-                user32.GetCursorPos(ctypes.byref(pt))
+            elif self._buttons_down():
+                gx, gy = self._cursor_pos()
                 mx0, my0 = self.menu.pos
                 mw, mh = self.menu.size
-                in_menu = mx0 <= pt.x <= mx0 + mw and my0 <= pt.y <= my0 + mh
-                in_orb = self.x <= pt.x <= self.x + self.px and self.y <= pt.y <= self.y + self.px
+                in_menu = mx0 <= gx <= mx0 + mw and my0 <= gy <= my0 + mh
+                in_orb = self.x <= gx <= self.x + self.px and self.y <= gy <= self.y + self.px
                 if not in_menu and not in_orb:
                     self._close_menu()
         self._cursor_tick(now)
@@ -1256,12 +1326,18 @@ class Orb:
 
 
 def work_area() -> tuple[int, int, int, int]:
+    if IS_MAC:
+        from .desktop.mac import work_area as mac_work_area
+        return mac_work_area()
     r = wintypes.RECT()
     user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)  # SPI_GETWORKAREA
     return r.left, r.top, r.right, r.bottom
 
 
 def system_scale() -> float:
+    if IS_MAC:
+        from .desktop.mac import scale
+        return scale()
     try:
         return user32.GetDpiForSystem() / 96.0
     except Exception:

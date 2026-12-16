@@ -17,7 +17,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .brain import TWO_STEP_TOOLS, BaseBrain, _kill
+from .brain import POPEN_KW, TWO_STEP_TOOLS, BaseBrain, _kill
 from .hub import HOME
 
 # Built-in Codex features that could reach the computer around updraft's gate.
@@ -107,7 +107,7 @@ class CodexBrain(BaseBrain):
             try:
                 self.proc = subprocess.Popen(
                     self.command(text), cwd=str(self.workdir), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    stderr=subprocess.PIPE, **POPEN_KW)
             except OSError:
                 self.fail("died")
                 continue

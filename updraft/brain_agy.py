@@ -18,7 +18,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from .brain import TWO_STEP_TOOLS, BaseBrain, _kill
+from .brain import POPEN_KW, TWO_STEP_TOOLS, BaseBrain, _kill
 from .hub import HOME
 
 PERMISSIONS = {
@@ -31,8 +31,12 @@ def find_agy() -> str | None:
     found = shutil.which("agy") or shutil.which("agy.exe")
     if found:
         return found
-    local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "agy" / "bin" / "agy.exe"
-    return str(local) if local.exists() else None
+    if os.name == "nt":
+        places = [Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "agy" / "bin" / "agy.exe"]
+    else:  # where its installer may put it when that folder is not on PATH (e.g. an app started from Finder)
+        places = [Path.home() / ".local" / "bin" / "agy", Path.home() / ".agy" / "bin" / "agy",
+                  Path("/opt/homebrew/bin/agy"), Path("/usr/local/bin/agy")]
+    return next((str(p) for p in places if p.exists()), None)
 
 
 class AgyBrain(BaseBrain):
@@ -85,7 +89,7 @@ class AgyBrain(BaseBrain):
         settings = self.prepare_workspace()
         self.proc = subprocess.Popen(
             self.command(settings), cwd=str(self.workdir), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            stderr=subprocess.PIPE, **POPEN_KW)
         threading.Thread(target=self._read, args=(self.proc,), daemon=True, name="updraft-agy-out").start()
         threading.Thread(target=self._drain_err, args=(self.proc, "gemini"), daemon=True, name="updraft-agy-err").start()
         self.hub.set_brain("ready")

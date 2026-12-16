@@ -5,15 +5,16 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "updraft"
 version = "1.0.0"
-description = "Talk to your Windows PC in Hebrew or English and Claude Code operates it, on your Claude subscription. A floating voice orb with a human safety gate."
+description = "Talk to your Windows PC or Mac in Hebrew or English and Claude, ChatGPT or Gemini operates it, on your own subscription. A floating voice orb with a human safety gate."
 readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
-keywords = ["claude", "claude-code", "mcp", "computer-use", "voice", "windows", "hebrew", "agent"]
+keywords = ["claude", "claude-code", "mcp", "computer-use", "voice", "windows", "macos", "hebrew", "agent"]
 classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: Microsoft :: Windows :: Windows 10",
   "Operating System :: Microsoft :: Windows :: Windows 11",
+  "Operating System :: MacOS",
   "Programming Language :: Python :: 3",
   "Natural Language :: Hebrew",
   "Natural Language :: English",
@@ -24,6 +25,9 @@ dependencies = [
   "pillow>=10",
   "python-bidi>=0.6",
   "uiautomation>=2.0; sys_platform == 'win32'",
+  "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+  "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
   "uvicorn>=0.30",
 ]
 

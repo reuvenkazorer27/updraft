@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import os
 import queue
+import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -239,9 +241,13 @@ def open_login(hub: Hub, kind: str) -> str:
     if os.name == "nt":
         subprocess.Popen(["cmd.exe", "/k", subprocess.list2cmdline(args)],
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10))
+    elif sys.platform == "darwin":  # a Terminal window running the sign-in
+        line = " ".join(shlex.quote(a) for a in args).replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.Popen(["osascript", "-e", f'tell application "Terminal" to do script "{line}"',
+                          "-e", 'tell application "Terminal" to activate'])
     else:
-        term = shutil.which("x-terminal-emulator") or shutil.which("open")
-        subprocess.Popen([term, *args] if term else args)
+        term = shutil.which("x-terminal-emulator")
+        subprocess.Popen([term, "-e", *args] if term else args)
     # check again soon after: the user is signing in now
     info = dict(hub.accounts.get(kind) or {})
     info["checked"] = 0

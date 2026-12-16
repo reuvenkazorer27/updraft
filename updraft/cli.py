@@ -39,6 +39,10 @@ def _server_cmd(mode: str) -> list[str]:
 
 # ------------------------------------------------------------------ serve
 def _own_window_at(x: int, y: int) -> bool:
+    if sys.platform == "darwin":
+        from .desktop.mac import own_window_at
+
+        return own_window_at(x, y)
     import ctypes
     from ctypes import wintypes
 
@@ -60,11 +64,20 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
     if sys.platform == "win32":
         from .desktop.windows import make_dpi_aware  # noqa: F401  (importing sets per-monitor DPI awareness)
     if mode == "real":
-        if sys.platform != "win32":
-            raise SystemExit("real desktop control is implemented for Windows; use --mock elsewhere")
-        from .desktop.windows import HotkeyHook, WindowsDesktop
+        if sys.platform == "win32":
+            from .desktop.windows import HotkeyHook, WindowsDesktop
 
-        desktop = WindowsDesktop()
+            desktop = WindowsDesktop()
+        elif sys.platform == "darwin":
+            from .desktop.mac import HotkeyHook, MacDesktop, accessibility_ok, screen_recording_ok
+
+            if not screen_recording_ok(prompt=True):
+                _eprint("[updraft] macOS: allow Screen Recording for this terminal (System Settings > Privacy & Security), then restart it")
+            if not accessibility_ok(prompt=True):
+                _eprint("[updraft] macOS: allow Accessibility for this terminal (System Settings > Privacy & Security), then restart it")
+            desktop = MacDesktop()
+        else:
+            raise SystemExit("real desktop control is implemented for Windows and macOS; use --mock elsewhere")
     else:
         from .desktop.mock import MockDesktop
 
@@ -75,6 +88,14 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
     overlay = None
     orb = None
     ui = None
+    if companion and sys.platform == "darwin" and surface == "orb":
+        from .ear_mac import MacEar
+        from .orb import Orb, system_scale, work_area
+
+        if not MacEar(panel.url + "ear").start():
+            raise SystemExit("live mode needs Microsoft Edge or Google Chrome (its speech recognition powers the mic)")
+        orb = Orb(hub, gate, panel.url, work_area(), system_scale())
+        orb.start()  # the windows appear when `live` runs the main loop
     if companion and sys.platform == "win32":
         try:
             from .ui_tk import DesktopUI
@@ -123,7 +144,12 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
                 return _orb.point(payload["x"], payload["y"], payload.get("label", ""), payload.get("danger", False))
             if _tk:
                 _tk(kind, payload)
+    if orb is not None and mode == "real" and overlay is None:  # macOS: the orb is the only on-screen layer
+        def overlay(kind, payload, _orb=orb):  # noqa: F811
+            if kind == "pulse" and payload:
+                return _orb.point(payload["x"], payload["y"], payload.get("label", ""), payload.get("danger", False))
     session = Session(desktop, gate, hub, overlay)
+    session.orb = orb
     if orb is not None and mode == "real":
         session.point_delay = 0.05  # plus however long the cursor's glide takes
 
@@ -170,9 +196,11 @@ def make_runtime(mode: str, open_panel: bool, companion: bool, port: int = 0, su
             hub.event("stop", "✋ עצרתי, לקחת שליטה / paused: you took over")
 
         live = surface == "orb"
-        HotkeyHook(on_stop, on_approve, on_mic if live else None, on_physical,
-                   on_mic_down=on_mic_down if live else None, on_mic_up=on_mic_up if live else None,
-                   hold=lambda: hub.hold_to_talk).start()
+        ok = HotkeyHook(on_stop, on_approve, on_mic if live else None, on_physical,
+                        on_mic_down=on_mic_down if live else None, on_mic_up=on_mic_up if live else None,
+                        hold=lambda: hub.hold_to_talk).start()
+        if ok is False:
+            _eprint("[updraft] hotkeys are off: allow Accessibility for this terminal, then restart Updraft")
     if open_panel:
         webbrowser.open(panel.url)
     return session, panel, ui
@@ -250,11 +278,15 @@ def cmd_live(a) -> int:
         return 1
     _route_instant(session, brain)
     _eprint(f"[updraft] brain: {brain.brain.NAME}")
-    _eprint("[updraft] LIVE. Click the orb or Ctrl+Space to talk. Hold the orb to approve, Esc Esc to stop, right-click for the menu.")
+    from .orb import MIC_KEY
+
+    _eprint(f"[updraft] LIVE. Click the orb or {MIC_KEY} to talk. Hold the orb to approve, Esc Esc to stop, right-click for the menu.")
     _eprint(f"[updraft] control room: {panel.url}")
     if a.say:
         session.hub.on_utterance(" ".join(a.say))
     try:
+        if getattr(session, "orb", None) is not None and sys.platform == "darwin":
+            session.orb.run_main(lambda: session.hub.quit)  # Cocoa runs on the main thread
         while not session.hub.quit:  # stays up if a brain fails, so another can be picked from the menu
             time.sleep(0.5)
     except KeyboardInterrupt:
@@ -340,11 +372,27 @@ def cmd_doctor(a) -> int:
     if not (claude or codex or agy):
         print("[!!] no brain: install Claude Code, Codex CLI or Antigravity CLI and sign in")
         ok = False
-    if sys.platform != "win32":
-        print("[!!] real desktop control needs Windows; --mock works everywhere")
+    if sys.platform not in ("win32", "darwin"):
+        print("[!!] real desktop control needs Windows or macOS; --mock works everywhere")
         return 1
+    if sys.platform == "darwin":
+        from .desktop.mac import accessibility_ok, open_privacy_pane, screen_recording_ok
+        from .ear_mac import find_browser
+
+        for name, good, pane in (("Accessibility (keys, clicks, reading buttons)", accessibility_ok(), "Accessibility"),
+                                 ("Screen Recording (seeing the screen)", screen_recording_ok(), "ScreenCapture")):
+            print(f"[{'ok' if good else '!!'}] {name}" + ("" if good else ": opening the settings page; allow this terminal, then restart it"))
+            if not good:
+                ok = False
+                open_privacy_pane(pane)
+        b = find_browser()
+        print(f"[{'ok' if b else '!!'}] speech browser: {b or 'install Microsoft Edge or Google Chrome'}")
+        ok = ok and bool(b)
     try:
-        from .desktop.windows import WindowsDesktop
+        if sys.platform == "darwin":
+            from .desktop.mac import MacDesktop as WindowsDesktop
+        else:
+            from .desktop.windows import WindowsDesktop
 
         d = WindowsDesktop()
         mons = d.monitors()
@@ -355,17 +403,19 @@ def cmd_doctor(a) -> int:
         fg = d.foreground()
         print(f"[ok] foreground window: {fg.label if fg else '-'}")
         info, els = d.elements(None, 30)
-        print(f"[{'ok' if els else '..'}] UI Automation: {len(els)} element(s) in the foreground window")
+        api = "Accessibility" if sys.platform == "darwin" else "UI Automation"
+        print(f"[{'ok' if els else '..'}] {api}: {len(els)} element(s) in the foreground window")
         print(f"[ok] {len(d.list_windows())} top-level windows visible")
     except Exception as e:
         ok = False
         print(f"[!!] desktop backend: {e}")
-    try:
-        import tkinter  # noqa: F401
+    if sys.platform == "win32":
+        try:
+            import tkinter  # noqa: F401
 
-        print("[ok] Tk available (companion window + guide overlay)")
-    except Exception:
-        print("[..] Tk missing: no companion window; use the browser panel")
+            print("[ok] Tk available (companion window + guide overlay)")
+        except Exception:
+            print("[..] Tk missing: no companion window; use the browser panel")
     return 0 if ok else 1
 
 
