@@ -29,7 +29,7 @@ Updraft is a voice front end that lets [Claude Code](https://claude.com/claude-c
 - 🎙️ **Just talk.** Click the orb or press `Ctrl+Space` and speak. When you pause, the request is sent. You don't need to type anything.
 - ⚡ **It acts quickly.** Ordinary steps run right away, and a short caption beside the orb shows what it's doing.
 - ✋ **It asks before anything that matters.** Sending, deleting, buying, publishing and paying always wait for you to hold the orb.
-- 🇮🇱 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
+- 🌐 **It works in Hebrew.** Speech, answers, captions and the menu are all available in Hebrew and English, with proper right-to-left text. It also reads Hebrew button names in apps through Windows UI Automation.
 - 🖱️ **You see where it acts.** Its own cursor travels on a soft arc to each spot before it clicks, with an Updraft name tag and the step it's about to do, then squishes and ripples on the click (pink for steps that need your OK). It's click-through and never appears in screenshots.
 - 🗣️ **Say as much as you want.** It keeps listening until you've really finished talking (about 2 seconds of silence), or click the orb to send right away. After 30 seconds with nothing said, it stops listening by itself.
 - 🔊 **It talks back.** Answers are read aloud in the language you spoke. Just start talking to interrupt it: it tells its own voice apart from yours, so it never cuts itself off. You can also click the orb, or turn spoken replies off from the menu.
