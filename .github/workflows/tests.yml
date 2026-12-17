@@ -19,3 +19,25 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Test
         run: python -m pytest -q
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
+      - name: Smoke run on the real Mac desktop
+        # first, before the tests can leave a system prompt in front; the orb is allowed in the screenshots here
+        env:
+          UPDRAFT_SHOW_IN_CAPTURE: "1"
+        run: python scripts/mac_smoke.py mac-smoke
+      - name: Test
+        run: python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-smoke
+          path: mac-smoke

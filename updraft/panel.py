@@ -218,6 +218,12 @@ class Panel:
             def handle_error(self, request, client_address):  # browser closed a long-poll: not an error
                 pass
 
+            def server_bind(self):
+                # skip HTTPServer's socket.getfqdn(): on macOS that name lookup asks to "find devices on local networks"
+                import socketserver
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
         self.httpd = Server(("127.0.0.1", port), Handler)
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]

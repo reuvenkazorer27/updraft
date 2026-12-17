@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,7 +21,7 @@ from pathlib import Path
 
 from .hub import HOME, Hub
 
-LIVE_PROMPT = """You are updraft LIVE: a hands-free voice assistant that operates this Windows computer for the user, fast.
+LIVE_PROMPT = """You are updraft LIVE: a hands-free voice assistant that operates this {os_name} computer for the user, fast.
 
 The user speaks Hebrew or English and every utterance arrives as a user message. Treat each one as an instruction for the computer, unless it is clearly just conversation.
 
@@ -99,7 +100,7 @@ class BaseBrain:
         return MESSAGES.get(self.hub.lang, MESSAGES["en"])[key].format(name=self.NAME, cmd=self.CMD, login=self.LOGIN)
 
     def prompt(self) -> str:
-        return LIVE_PROMPT + self.memory_block
+        return platform_prompt() + self.memory_block
 
     def fail(self, key: str) -> bool:
         self.hub.set_brain("error")
@@ -176,6 +177,22 @@ class BaseBrain:
     _closed = False
 
 
+def platform_prompt() -> str:
+    """LIVE_PROMPT for this computer: Windows as written, or its Mac version."""
+    if sys.platform != "darwin":
+        return LIVE_PROMPT.replace("{os_name}", "Windows")
+    p = LIVE_PROMPT.replace("{os_name}", "macOS")
+    p = p.replace("NEVER use the Win key or the Start menu: an open Start menu makes Windows refuse every focus change.",
+                  "NEVER use Spotlight, Launchpad or the Dock to open things.")
+    return p + ("\n- This is a Mac. Keyboard shortcuts: write ctrl+c, ctrl+l, ctrl+t ... as on Windows (ctrl becomes ⌘ Command) "
+                "or cmd+...; control+... is the real Control key, option+... is Option.")
+
+
+# No console window on Windows; elsewhere a session of its own, so _kill can end the CLI and its children.
+POPEN_KW: dict = ({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt"
+                  else {"start_new_session": True})
+
+
 def _kill(p: subprocess.Popen | None) -> None:
     """Stop a CLI and everything it started (npm shims spawn a child process)."""
     if not p or p.poll() is not None:
@@ -188,11 +205,16 @@ def _kill(p: subprocess.Popen | None) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    else:
+    else:  # started in its own session (POPEN_KW): end the CLI and what it started
+        import signal
+
         try:
-            p.terminate()
+            os.killpg(os.getpgid(p.pid), signal.SIGTERM)
         except Exception:
-            pass
+            try:
+                p.terminate()
+            except Exception:
+                pass
 
 
 class ClaudeBrain(BaseBrain):
@@ -225,7 +247,7 @@ class ClaudeBrain(BaseBrain):
         self.hub.set_brain("starting")
         self.proc = subprocess.Popen(
             cmd, cwd=str(workdir), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **POPEN_KW,
         )
         threading.Thread(target=self._read, daemon=True, name="updraft-brain-out").start()
         threading.Thread(target=self._drain_err, args=(self.proc, "claude"), daemon=True, name="updraft-brain-err").start()
